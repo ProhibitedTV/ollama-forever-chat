@@ -133,3 +133,20 @@ python render_audio.py --db /path/to/sessions.sqlite3 --session SESSION_ID --out
 Use speaker names supported by the selected model; the two voices must be distinct. CPU mode is explicit with `--device cpu`. Use `--start N` to continue from a cursor, or rerun from zero to validate and reuse existing outputs. Each output JSONL event includes the turn, speaker slot, absolute path, sample rate and duration; the next cursor is printed on stderr. This is a finite batch worker, not real-time playback or a supervised continuous TTS queue yet.
 
 Native validation: render two short turns with distinct voices; inspect pronunciation, audio duration, peak memory, inference speed and GPU contention with Ollama. No native Qwen inference has been validated by CI. The mocked tests use synthetic PCM only. Audio and database contain conversation content; protect their permissions, disk usage and retention. Do not publish unscreened model output.
+
+
+## Continuous mastered audio queue (local rehearsal)
+
+Run a separate audio worker against the same committed session database:
+
+```sh
+python audio_worker.py --db /path/to/sessions.sqlite3 --session SESSION_ID --output ./audio --model /path/to/CustomVoice --voice-a Ryan --voice-b Aiden --turns 4
+```
+
+Omit `--turns` to follow newly committed turns indefinitely; `--poll` sets the idle polling interval (default two seconds). The worker resumes its contiguous ready queue on startup, reuses a WAV if interrupted before manifest publication, and fails on missing or inconsistent queue entries. Use one worker per session/profile; the output volume must support hard links. Finite runs process up to the requested number of new clips without waiting for new turns.
+
+This profile expects 24 kHz PCM16 input, downmixes stereo to mono, targets -20 dBFS RMS with a -1 dBFS peak ceiling and at most +12 dB gain, and appends a 250 ms silent transition. Silent, oversized, or unsupported clips fail explicitly. This is not LUFS normalization or a resampling implementation. Mastered output is isolated from earlier raw WAV profiles.
+
+A `*.clip.json` file is the durable readiness marker, published only after its WAV. It contains the caption, agent, turn, filename, sample rate, clip duration, and clip-relative caption start/end (excluding the pause). These are utterance-level timing estimates, not word alignment or a synchronized live player. Console events are diagnostic; consumers should read ready manifests in order and validate the WAV before use. Startup checks ready-prefix consistency and file presence, not the integrity of every historical WAV. Do not delete individual queue entries while the producer is running. The queue and transcript grow indefinitely; retention/backpressure and a playback consumer remain future work.
+
+Native rehearsal must verify actual Qwen output format, sound levels, voice quality, GPU contention, and sustained generation/playback rates before broadcast. No audio device, OBS connection, or public stream is opened by this worker.
