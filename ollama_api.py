@@ -53,3 +53,63 @@ def chat_response(model, messages):
     if not isinstance(content, str) or not content.strip():
         raise OllamaError("Invalid or empty chat response from Ollama")
     return content.strip()
+
+
+class RetryableOllamaError(OllamaError):
+    """A transient failure before a complete generation was received."""
+
+
+def stream_chat_response(model, messages, on_chunk=lambda _: None):
+    """Consume Ollama NDJSON, requiring an explicit completion marker.
+
+    Chunks are provisional until this function returns successfully.
+    Reasoning/thinking fields are deliberately not forwarded.
+    """
+    import json
+
+    base = os.getenv("OLLAMA_HOST", "http://localhost:11434").rstrip("/")
+    pieces = []
+    size = 0
+    try:
+        with requests.post(base + "/api/chat", json={
+            "model": model, "messages": messages, "stream": True,
+            "options": {"num_predict": 512},
+        }, stream=True, timeout=(5, 120)) as response:
+            if response.status_code in (408, 429, 500, 502, 503, 504):
+                raise RetryableOllamaError(f"Ollama temporarily unavailable (HTTP {response.status_code})")
+            response.raise_for_status()
+            for raw in response.iter_lines(chunk_size=512):
+                if not raw:
+                    continue
+                try:
+                    data = json.loads(raw)
+                except (ValueError, UnicodeError) as exc:
+                    raise OllamaError("Malformed Ollama stream frame") from exc
+                if not isinstance(data, dict):
+                    raise OllamaError("Invalid Ollama stream frame")
+                if data.get("error"):
+                    raise OllamaError("Ollama reported a generation error")
+                message = data.get("message", {})
+                if not isinstance(message, dict):
+                    raise OllamaError("Invalid Ollama stream message")
+                chunk = message.get("content", "")
+                if not isinstance(chunk, str):
+                    raise OllamaError("Invalid Ollama content chunk")
+                if chunk:
+                    size += len(chunk)
+                    if size > 65536:
+                        raise OllamaError("Stream response exceeds 65536 characters")
+                    pieces.append(chunk)
+                    on_chunk(chunk)
+                if data.get("done") is True:
+                    result = "".join(pieces).strip()
+                    if not result:
+                        raise OllamaError("Ollama returned an empty reply")
+                    return result
+    except requests.HTTPError as exc:
+        raise OllamaError(f"Ollama HTTP request rejected ({exc.response.status_code if exc.response is not None else 'unknown'})") from exc
+    except (requests.Timeout, requests.ConnectionError, requests.exceptions.ChunkedEncodingError) as exc:
+        raise RetryableOllamaError(f"Ollama stream interrupted: {type(exc).__name__}") from exc
+    except requests.RequestException as exc:
+        raise OllamaError(f"Ollama stream failed: {type(exc).__name__}") from exc
+    raise RetryableOllamaError("Ollama stream ended before completion")

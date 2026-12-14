@@ -6,7 +6,8 @@ import sqlite3
 import sys
 
 from durable_chat import run_session
-from ollama_api import OllamaError, chat_response
+from ollama_api import OllamaError, stream_chat_response
+from recovery import RetryPolicy, generate_with_retry
 from session_store import SessionStore, SessionConflict
 
 
@@ -30,6 +31,11 @@ def parser():
     resume = sub.add_parser("resume", help="continue an existing session")
     resume.add_argument("session_id")
     resume.add_argument("--turns", type=nonnegative)
+    for command in (new, resume):
+        command.add_argument("--retries", type=nonnegative, default=3,
+                             help="transient retries per turn (default: 3)")
+        command.add_argument("--preview", action="store_true",
+                             help="show provisional streamed text on stderr")
     sub.add_parser("list", help="list session IDs, model names and committed turn counts")
     return p
 
@@ -59,7 +65,28 @@ def main(argv=None):
                               "agent": "AB"[turn.slot], "text": turn.text},
                              ensure_ascii=True), flush=True)
 
-        run_session(store, session_id, chat_response, emit, max_turns=args.turns)
+        policy = RetryPolicy(retries=args.retries)
+
+        def attempt(model, messages):
+            if args.preview:
+                print("\n[Provisional reply]", file=sys.stderr, flush=True)
+            def preview(chunk):
+                if args.preview:
+                    print(chunk, end="", file=sys.stderr, flush=True)
+            try:
+                return stream_chat_response(model, messages, preview)
+            finally:
+                if args.preview:
+                    print(file=sys.stderr, flush=True)
+
+        def retry(number, delay, error):
+            print(f"Uncommitted attempt discarded: {error}; retry {number} in {delay:g}s",
+                  file=sys.stderr, flush=True)
+
+        def generate(model, messages):
+            return generate_with_retry(attempt, model, messages, policy, retry)
+
+        run_session(store, session_id, generate, emit, max_turns=args.turns)
         return 0
     except KeyboardInterrupt:
         print("Stopped. Committed turns remain available for resume.", file=sys.stderr)
