@@ -47,3 +47,20 @@ Manual desktop acceptance: start with Ollama offline, start with no installed mo
 Persistent sessions and recovery; streaming and structured chat; agent personas and topic scheduling; natural voice backends; OBS-ready output.
 
 The original README described this project as MIT-licensed. A standalone license file has not yet been added; verify licensing before redistribution.
+
+
+## Durable headless sessions (experimental)
+
+The separate headless runner uses Ollama's structured `/api/chat` endpoint and SQLite. The existing desktop GUI still uses its in-memory conversation engine.
+
+```sh
+python headless.py new --model-a qwen2.5:7b --model-b qwen2.5:7b --topic "How do computers work?" --turns 4
+python headless.py list
+python headless.py resume SESSION_ID --turns 4
+```
+
+Replace model names with installed models and SESSION_ID with the emitted ID. Omit `--turns` for an indefinite session; Ctrl+C stops it. A session's model choices and topic are retained, with the next agent derived from the number of successfully committed replies. The last ten turns are considered for context, bounded by a 12,000-character budget (not an exact token count). All committed turns stay in the database.
+
+By default the database is stored at `~/.ollama-forever-chat/sessions.sqlite3`. To override it, pass `--db /path/to/sessions.sqlite3` before the subcommand. Conversations are stored in plaintext; use a private location and appropriate filesystem permissions. Long-running sessions consume disk space; there is no automatic deletion.
+
+Each reply is committed before it is printed to stdout as JSON Lines, with the session ID and zero-based turn number. Metadata/errors go to stderr. If inference fails or the process exits before a commit, resume regenerates the uncommitted turn. A committed turn is not regenerated even if the process exited before output. Run only one process per session: stale concurrent writers are rejected, but inference may have been duplicated before that check. Automatic service startup, retries, streaming token output, transcript replay, and desktop integration are not implemented yet.

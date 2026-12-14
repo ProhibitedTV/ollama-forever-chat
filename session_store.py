@@ -1,0 +1,102 @@
+"""SQLite checkpoints for explicit, resumable conversation sessions."""
+from contextlib import closing, contextmanager
+from dataclasses import dataclass
+from pathlib import Path
+import sqlite3
+import uuid
+
+
+class SessionConflict(RuntimeError):
+    """Another runner has already committed the expected turn."""
+
+
+@dataclass(frozen=True)
+class Session:
+    id: str
+    model_a: str
+    model_b: str
+    seed: str
+    next_turn: int
+
+
+@dataclass(frozen=True)
+class Turn:
+    number: int
+    slot: int
+    text: str
+
+
+class SessionStore:
+    def __init__(self, path):
+        self.path = Path(path).expanduser()
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        with self.connect() as db:
+            db.executescript("""
+                CREATE TABLE IF NOT EXISTS sessions (
+                    id TEXT PRIMARY KEY,
+                    model_a TEXT NOT NULL,
+                    model_b TEXT NOT NULL,
+                    seed TEXT NOT NULL,
+                    next_turn INTEGER NOT NULL DEFAULT 0 CHECK(next_turn >= 0)
+                );
+                CREATE TABLE IF NOT EXISTS turns (
+                    session_id TEXT NOT NULL REFERENCES sessions(id),
+                    number INTEGER NOT NULL CHECK(number >= 0),
+                    slot INTEGER NOT NULL CHECK(slot IN (0, 1) AND slot = number % 2),
+                    text TEXT NOT NULL CHECK(length(trim(text)) > 0),
+                    PRIMARY KEY(session_id, number)
+                );
+            """)
+
+    @contextmanager
+    def connect(self):
+        with closing(sqlite3.connect(self.path, timeout=5)) as db:
+            db.execute("PRAGMA foreign_keys = ON")
+            with db:
+                yield db
+
+    def create(self, model_a, model_b, seed):
+        if not all(isinstance(value, str) and value.strip()
+                   for value in (model_a, model_b, seed)):
+            raise ValueError("Both models and the initial topic are required")
+        session = Session(uuid.uuid4().hex, model_a.strip(), model_b.strip(), seed.strip(), 0)
+        with self.connect() as db:
+            db.execute("INSERT INTO sessions VALUES (?, ?, ?, ?, ?)",
+                       (session.id, session.model_a, session.model_b, session.seed, 0))
+        return session
+
+    def snapshot(self, session_id, limit=10):
+        if limit < 1:
+            raise ValueError("History limit must be positive")
+        with self.connect() as db:
+            db.execute("BEGIN")
+            row = db.execute("SELECT * FROM sessions WHERE id = ?", (session_id,)).fetchone()
+            if row is None:
+                raise KeyError(f"Unknown session: {session_id}")
+            rows = db.execute(
+                "SELECT number, slot, text FROM turns WHERE session_id = ? "
+                "ORDER BY number DESC LIMIT ?", (session_id, limit)
+            ).fetchall()
+        return Session(*row), [Turn(*row) for row in reversed(rows)]
+
+    def append(self, session_id, expected_turn, text):
+        if not isinstance(text, str) or not text.strip():
+            raise ValueError("Cannot checkpoint an empty reply")
+        with self.connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            changed = db.execute(
+                "UPDATE sessions SET next_turn = next_turn + 1 WHERE id = ? AND next_turn = ?",
+                (session_id, expected_turn),
+            ).rowcount
+            if changed != 1:
+                raise SessionConflict(f"Session {session_id} has advanced or no longer exists")
+            turn = Turn(expected_turn, expected_turn % 2, text.strip())
+            db.execute("INSERT INTO turns VALUES (?, ?, ?, ?)",
+                       (session_id, turn.number, turn.slot, turn.text))
+        return turn
+
+    def sessions(self):
+        with self.connect() as db:
+            return [Session(*row) for row in db.execute(
+                "SELECT * FROM sessions ORDER BY rowid DESC"
+            )]
