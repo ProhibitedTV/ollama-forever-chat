@@ -1,11 +1,4 @@
-# Ollama API client library
-ollama
-
-# Text-to-Speech library
-pyttsx3
-
-# HTTP library for making requests to the API
-requests
-
-# Library for working with images
-Pillow
+# Desktop runtime (Tk is provided by the OS/Python installation).
+requests>=2.32,<3
+Pillow>=10,<13
+pyttsx3>=2.90,<3

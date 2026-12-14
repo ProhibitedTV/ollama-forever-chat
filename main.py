@@ -1,16 +1,12 @@
-# Import necessary modules from tkinter and chat.py
 from tkinter import Tk
 from chat import ChatApp
 
-# Initialize the main Tkinter window
-root = Tk()
-root.withdraw()  # Hide the main window initially to show the splash screen first
 
-# Create an instance of the ChatApp class, passing the main window (root) as an argument
-app = ChatApp(root)
+def main():
+    root = Tk()
+    ChatApp(root).show_splash_screen()
+    root.mainloop()
 
-# Show the splash screen
-app.show_splash_screen()
 
-# Start the Tkinter main event loop
-root.mainloop()
+if __name__ == "__main__":
+    main()
