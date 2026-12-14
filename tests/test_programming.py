@@ -1,4 +1,5 @@
 import sqlite3
+from contextlib import closing
 import tempfile
 from pathlib import Path
 import unittest
@@ -65,7 +66,7 @@ class ProgramTests(unittest.TestCase):
 
     def test_existing_database_migrates(self):
         old = Path(self.tmp.name) / "old.db"
-        with sqlite3.connect(old) as db:
+        with closing(sqlite3.connect(old)) as db, db:
             db.execute("CREATE TABLE sessions (id TEXT PRIMARY KEY, model_a TEXT, model_b TEXT, seed TEXT, next_turn INTEGER)")
             db.execute("INSERT INTO sessions VALUES ('old', 'a', 'b', 'topic', 0)")
         store = SessionStore(old)
