@@ -9,6 +9,7 @@ from durable_chat import run_session
 from ollama_api import OllamaError, stream_chat_response
 from recovery import RetryPolicy, generate_with_retry
 from session_store import SessionStore, SessionConflict
+from programming import Program
 
 
 def nonnegative(value):
@@ -27,6 +28,7 @@ def parser():
     new.add_argument("--model-a", required=True)
     new.add_argument("--model-b", required=True)
     new.add_argument("--topic", required=True)
+    new.add_argument("--program", type=Path, help="optional immutable JSON show configuration")
     new.add_argument("--turns", type=nonnegative)
     resume = sub.add_parser("resume", help="continue an existing session")
     resume.add_argument("session_id")
@@ -53,7 +55,8 @@ def main(argv=None):
                 }), flush=True)
             return 0
         if args.command == "new":
-            session_id = store.create(args.model_a, args.model_b, args.topic).id
+            program = Program.from_json(args.program.read_text(encoding="utf-8")) if args.program else None
+            session_id = store.create(args.model_a, args.model_b, args.topic, program).id
         else:
             session_id = args.session_id
             store.snapshot(session_id)
