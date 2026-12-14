@@ -1,101 +1,49 @@
-# Ollama Chat App
+# Ollama Forever Chat
 
-A simple chat application that uses two Ollama models to have a conversation with each other. The application features a GUI built with Tkinter and includes Text-to-Speech (TTS) functionality using `pyttsx3`.
+A local desktop application where two Ollama agents alternate replies indefinitely, with optional spoken output. Both agents may use the same model. No cloud account is required.
 
-## Features
+## Setup
 
-- GUI for interaction
-- Two Ollama models conversing with each other
-- Text-to-Speech (TTS) for distinct voices for each model
-- Splash screen on startup
-- Context-aware responses by maintaining a conversation history
-- Dropdown selection for available models
-
-## Requirements
-
-- Python 3.x
-- `ollama`
-- `pyttsx3`
-- `requests`
-- `tkinter` (usually comes with Python installations)
-- `Pillow`
-
-## Installation
-
-### Download and Install Ollama
-
-1. Visit the Ollama website to download the appropriate version for your operating system.
-2. Follow the installation instructions provided on the website to set up Ollama on your machine.
-3. Start the local Ollama server by running the following command in your terminal:
+Install [Ollama](https://ollama.com/), Python 3.11 or newer with Tk, and at least one local model. On Debian/Ubuntu, Tk and optional speech may require `python3-tk` and `espeak-ng` (plus its shared libraries).
 
 ```sh
-ollama serve
-```
-
-### Download and Install Python
-
-1. Visit the [Python website](https://www.python.org/downloads/) to download the latest version of Python 3.x for your operating system.
-2. Follow the installation instructions provided on the website. Ensure that you add Python to your system PATH during the installation.
-
-### Set Up the Chat Application
-
-1. Clone the repository:
-
-```sh
-git clone https://github.com/yourusername/OllamaChatApp.git
-cd OllamaChatApp
-```
-
-2. Create and activate a virtual environment (optional but recommended):
-
-```sh
+git clone https://github.com/ProhibitedTV/ollama-forever-chat.git
+cd ollama-forever-chat
 python -m venv .venv
-# On Windows
-.venv\Scripts\activate
-# On macOS/Linux
-source .venv/bin/activate
 ```
 
-3. Install the required packages:
+Activate the environment (`.venv\Scripts\activate` on Windows or `source .venv/bin/activate` on Linux/macOS), then:
 
 ```sh
-pip install -r requirements.txt
-```
-
-## Usage
-
-1. Ensure that the local Ollama server is running:
-
-```sh
-ollama serve
-```
-
-2. Run the application:
-
-```sh
+python -m pip install -r requirements.txt
 python main.py
 ```
 
-## Project Structure
+Ensure Ollama is running. Use `ollama pull <model>` to install a model if necessary. Choose two models, enter a topic, and press Start. Refresh models after installing additional models.
 
+The default endpoint is `http://localhost:11434`. Set `OLLAMA_HOST` to an alternative full HTTP(S) base URL if needed. Only send conversations to a server you trust.
+
+## Reliability behavior
+
+- One conversation worker at a time; the GUI stays responsive while Ollama or speech is busy.
+- Stop is cooperative: the in-flight HTTP request or speech utterance must return before another conversation can start. Connection timeout is five seconds; HTTP read inactivity timeout is 120 seconds, not a hard total deadline.
+- Replies arriving after cancellation are discarded; speech is optional and failures fall back to silent operation.
+- Agent A and Agent B remain distinct even when they share a model. Recent context is capped at ten messages and 12,000 transcript characters.
+- A new Start clears the visible transcript; there is no persistence yet. The visible transcript is trimmed after 3,000 lines.
+- Full prompts and generated responses are not printed by the HTTP client.
+
+## Development
+
+```sh
+python -m unittest discover -s tests -v
 ```
-OllamaChatApp/
-├── images/             # Directory for storing image assets (e.g., splash screen, model images)
-├── main.py             # Initializes and starts the application
-├── chat.py             # Manages the chat interface and TTS
-├── ollama_api.py       # Handles interaction with the Ollama API
-├── requirements.txt    # Lists the dependencies
-└── README.md           # Project documentation
-```
 
-## Dependencies
+The headless tests use fake model responses and mocked HTTP requests. They do not require a real Ollama server, GPU, Tk display, or speech device.
 
-- `ollama`: API for interacting with Ollama models
-- `pyttsx3`: Text-to-Speech conversion library
-- `requests`: HTTP library for making API requests
-- `tkinter`: GUI library for Python (usually included with Python installations)
-- `Pillow`: Python Imaging Library for handling images
+Manual desktop acceptance: start with Ollama offline, start with no installed models, refresh after a model is installed, select the same model twice, run with speech disabled and enabled, press Stop during generation and speech, and restart only after the prior worker exits. Check that closing during generation does not hang the GUI. Native speech and real-model latency must be validated on each target platform.
 
-## License
+## Roadmap
 
-This project is licensed under the MIT License.
+Persistent sessions and recovery; streaming and structured chat; agent personas and topic scheduling; natural voice backends; OBS-ready output.
+
+The original README described this project as MIT-licensed. A standalone license file has not yet been added; verify licensing before redistribution.
