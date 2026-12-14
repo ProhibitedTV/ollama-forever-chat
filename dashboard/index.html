@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Forever Chat | Local studio</title>
+<link rel="stylesheet" href="/style.css">
+<script defer src="/app.js"></script>
+</head>
+<body>
+<main>
+<header><p class="eyebrow">FOREVER CHAT / LOCAL STUDIO</p><h1 id="topic">Loading session…</h1><p id="status" role="status">Connecting</p></header>
+<section class="hosts" aria-label="Hosts">
+<article id="hostA"><span>A</span><h2 id="nameA">Agent A</h2><p id="modelA"></p></article>
+<article id="hostB"><span>B</span><h2 id="nameB">Agent B</h2><p id="modelB"></p></article>
+</section>
+<section class="caption" aria-label="Current caption"><p class="eyebrow" id="speaker">STANDBY</p><p id="caption">Ready for local rehearsal.</p></section>
+<section class="controls">
+<button id="play">Start playback</button><button id="pause" disabled>Pause</button>
+<label>Start turn <input id="start" type="number" min="0" max="999999999999" value="0"></label>
+<label>Buffer <select id="buffer"><option value="1">1 clip</option><option selected value="2">2 clips</option><option value="3">3 clips</option></select></label>
+</section>
+<section class="metrics"><div>Next turn<strong id="cursor">0</strong></div><div>Ready clips<strong id="ready">0</strong></div><div>Ready audio<strong id="seconds">0 s</strong></div><div>Committed<strong id="committed">0</strong></div><div>Buffer waits<strong id="waits">0</strong></div></section>
+<p id="health"></p>
+<section><h2>Recent conversation</h2><ol id="history"></ol></section>
+<audio id="audio" preload="auto"></audio>
+<footer>Private local preview · No broadcast connection</footer>
+</main>
+</body>
+</html>

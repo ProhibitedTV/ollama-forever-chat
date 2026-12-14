@@ -165,3 +165,18 @@ The finite recorder waits for the initial ready buffer, then reads the next clip
 A restart can repeat the same range or start a new recording at the report's next_turn using `--start`; no consumed files are deleted. The recorder is offline assembly, not wall-clock-paced playback: waiting for a new clip does not insert fabricated silence or advance media time. If a clip times out or fails validation, no completed recording directory is published. Use a new destination, a single writer, and an immutable queue. A hard kill may leave a hidden staging directory; remove it only after the process exits. Classic WAV size limits apply.
 
 Listen to the resulting local file and inspect its captions, levels and timing before proceeding toward live output. No OBS, Icecast, audio device or external stream is opened.
+
+
+## Private local playback dashboard
+
+With the continuous audio worker producing ready manifests, run:
+
+```sh
+python dashboard.py --db /path/to/sessions.sqlite3 --queue /path/to/session-profile-queue --session SESSION_ID --health /path/to/health.json
+```
+
+Open http://127.0.0.1:8765 in a browser on the same machine. Choose a starting turn and prebuffer size, then explicitly start playback. The dashboard displays topic, host names, recent committed history, queue depth, ready audio duration, service snapshot (if supplied), and the current utterance caption. It advances only on the browser audio ended event; an empty queue waits for the selected buffer to refill. Pause stops and restarts the current utterance from the beginning. Playback position is not durable across reloads. Browser autoplay policy may require allowing local playback; gaps between clips are possible. This is not a sample-accurate or gapless live mixer.
+
+The server binds only to IPv4 loopback, checks Host/Origin and cross-site requests, serves fixed assets and canonical ready clips, opens SQLite read-only, and offers no write endpoints. It is not authenticated; anyone with access to the same machine can access it. Do not expose it via a tunnel or reverse proxy. Captions are displayed as text, not HTML. WAV payloads are validated before serving; queue status checks manifests but does not fully decode every buffered WAV. The dashboard does not delete clips, publish externally, start OBS, or connect to Icecast.
+
+Native browser acceptance is still required: play several real Qwen clips, pause/retry, induce an empty buffer, confirm captions track speech, inspect transition gaps, and verify audio device routing. Automated tests cover the Python HTTP/data boundary, not browser playback.

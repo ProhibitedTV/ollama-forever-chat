@@ -1,0 +1,170 @@
+"""Read-only, loopback-only dashboard for one local conversation session."""
+import argparse
+from contextlib import closing
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
+from pathlib import Path
+import re
+import sqlite3
+from urllib.parse import urlsplit
+import wave
+
+from audio_mastering import SAMPLE_RATE, GAP_FRAMES
+from record_show import read_clip, copy_pcm
+from session_store import SessionStore
+
+ASSETS = Path(__file__).resolve().parent / "dashboard"
+MAX_BUFFER = 20
+MAX_TURN = 10**12 - 1
+
+
+class Dashboard:
+    def __init__(self, db, queue, session, health=None):
+        self.db = Path(db).expanduser().resolve()
+        self.queue = Path(queue).expanduser().resolve()
+        self.session = session
+        self.health = Path(health).expanduser() if health else None
+        if not self.queue.is_dir():
+            raise ValueError("Queue directory must exist")
+        self.snapshot(0)
+
+    def snapshot(self, cursor):
+        if not 0 <= cursor <= MAX_TURN:
+            raise ValueError("Invalid cursor")
+        with closing(sqlite3.connect(self.db.as_uri() + "?mode=ro", uri=True, timeout=2)) as db:
+            db.execute("BEGIN")
+            row = db.execute(
+                "SELECT sessions.*, programs.config FROM sessions LEFT JOIN programs "
+                "ON sessions.id = programs.session_id WHERE sessions.id = ?", (self.session,)
+            ).fetchone()
+            if row is None:
+                raise ValueError("Unknown session")
+            session = SessionStore.decode(row)
+            history = db.execute("SELECT number, slot, text FROM turns WHERE session_id=? "
+                                 "ORDER BY number DESC LIMIT 12", (self.session,)).fetchall()
+        hosts = ([h.name for h in session.program.hosts] if session.program else ["Agent A", "Agent B"])
+        topic = session.program.segment(session.next_turn)[1] if session.program else session.seed
+        clips = []
+        for turn in range(cursor, min(session.next_turn, cursor + MAX_BUFFER)):
+            clip = read_clip(self.queue, self.session, turn)
+            if clip is None:
+                break
+            clips.append({"turn": turn, "agent": clip.agent, "caption": clip.caption,
+                          "duration": clip.frames / SAMPLE_RATE,
+                          "speech_duration": (clip.frames - GAP_FRAMES) / SAMPLE_RATE})
+        health = None
+        if self.health:
+            try:
+                data = json.loads(self.health.read_text(encoding="utf-8"))
+                if isinstance(data, dict) and data.get("session_id") == self.session:
+                    health = {k: data.get(k) for k in ("state", "updated_at", "next_turn")}
+            except (OSError, ValueError):
+                pass
+        return {"session": self.session, "hosts": hosts, "models": [session.model_a, session.model_b],
+                "topic": topic, "committed": session.next_turn, "clips": clips,
+                "buffer_seconds": sum(c["duration"] for c in clips),
+                "history": [{"turn": n, "agent": "AB"[s], "text": t[:4000]}
+                            for n, s, t in reversed(history)], "health": health}
+
+    def audio(self, turn):
+        import io
+        clip = read_clip(self.queue, self.session, turn)
+        if clip is None:
+            return None
+        # Validate and reconstruct a bounded WAV before sending any bytes.
+        # Only ready clips with canonical filenames are reachable.
+        out = io.BytesIO()
+        with wave.open(out, "wb") as writer:
+            writer.setnchannels(1)
+            writer.setsampwidth(2)
+            writer.setframerate(SAMPLE_RATE)
+            copy_pcm(clip, writer)
+        return out.getvalue()
+
+
+class Server(ThreadingHTTPServer):
+    daemon_threads = True
+    def __init__(self, dashboard, port):
+        self.dashboard = dashboard
+        super().__init__(("127.0.0.1", port), Handler)
+
+
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+    def send_payload(self, status, body, content_type):
+        self.send_response(status)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Cross-Origin-Resource-Policy", "same-origin")
+        self.send_header("X-Frame-Options", "DENY")
+        self.send_header("Content-Security-Policy",
+                         "default-src 'none'; script-src 'self'; style-src 'self'; "
+                         "connect-src 'self'; media-src blob:; base-uri 'none'; frame-ancestors 'none'")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def json(self, status, data):
+        self.send_payload(status, json.dumps(data, ensure_ascii=True).encode(), "application/json")
+
+    def do_GET(self):
+        port = self.server.server_port
+        allowed = {f"127.0.0.1:{port}", f"localhost:{port}"}
+        origin = self.headers.get("Origin")
+        if (self.headers.get("Host") not in allowed
+                or (origin is not None and origin not in {"http://" + h for h in allowed})
+                or self.headers.get("Sec-Fetch-Site") == "cross-site"):
+            self.json(403, {"error": "Local access only"})
+            return
+        try:
+            path = urlsplit(self.path)
+            if path.netloc or path.scheme or path.query or path.fragment:
+                self.json(404, {"error": "Not found"})
+                return
+            assets = {"/": ("index.html", "text/html; charset=utf-8"),
+                      "/app.js": ("app.js", "application/javascript; charset=utf-8"),
+                      "/style.css": ("style.css", "text/css; charset=utf-8")}
+            if path.path in assets:
+                name, mime = assets[path.path]
+                self.send_payload(200, (ASSETS / name).read_bytes(), mime)
+                return
+            match = re.fullmatch(r"/api/(status|audio)/([0-9]{1,12})", path.path)
+            if match:
+                kind, turn = match.group(1), int(match.group(2))
+                if kind == "status":
+                    self.json(200, self.server.dashboard.snapshot(turn))
+                else:
+                    audio = self.server.dashboard.audio(turn)
+                    if audio is None:
+                        self.json(404, {"error": "Clip not ready"})
+                    else:
+                        self.send_payload(200, audio, "audio/wav")
+                return
+            self.json(404, {"error": "Not found"})
+        except (BrokenPipeError, ConnectionResetError):
+            return
+        except (OSError, ValueError, EOFError, wave.Error, sqlite3.Error, KeyError):
+            self.json(503, {"error": "Local data unavailable or inconsistent"})
+
+
+def main(argv=None):
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--db", type=Path, required=True)
+    p.add_argument("--queue", type=Path, required=True)
+    p.add_argument("--session", required=True)
+    p.add_argument("--health", type=Path)
+    p.add_argument("--port", type=int, default=8765)
+    args = p.parse_args(argv)
+    with Server(Dashboard(args.db, args.queue, args.session, args.health), args.port) as server:
+        print(f"Local dashboard: http://127.0.0.1:{server.server_port}", flush=True)
+        try:
+            server.serve_forever()
+        except KeyboardInterrupt:
+            pass
+
+
+if __name__ == "__main__":
+    main()
