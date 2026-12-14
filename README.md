@@ -118,3 +118,18 @@ python headless.py new --model-a MODEL_A --model-b MODEL_B --topic "Fallback top
 The configuration contains two distinct host names and persona descriptions, a playlist of 1–100 topics, a segment length of 2–1000 committed turns, and one format: discussion, debate or interview (host A interviews host B). The configuration is validated and saved atomically with the new session. Resume and service mode automatically use the saved configuration; editing the source JSON does not mutate existing sessions. Legacy sessions remain unchanged. The required topic argument is retained for compatibility; when a program is present its playlist overrides the seed.
 
 Segments advance by committed turn count and wrap around the playlist, not by clock time. At a boundary the prompt drops prior segment history; each new segment receives an opening cue and each last turn a closing cue. The transcript remains durable. This reduces context bleed but does not guarantee that models obey personas, avoid repetition, or produce accurate factual claims. There is no external research or broadcast safety filter yet. Host names affect prompts; committed JSONL continues to use stable A/B IDs for compatibility. Program settings are stored in plaintext alongside the transcript.
+
+
+## Local audio production (experimental)
+
+The audio worker reads only committed turns, in order, and produces individual PCM WAV files. No playback or broadcast is launched. Existing complete WAVs are validated and reused on replay. Failed synthesis stays in a staging directory and is not published. Output profiles isolate different backend/model/device/language/voice combinations; use immutable local model paths or revisions to prevent model changes within one profile. The output volume must support same-filesystem hard links (e.g. NTFS or ext4). A hard-killed worker may leave an orphaned hidden staging directory; remove it only after the worker has stopped.
+
+Install Qwen3-TTS in a suitable separate Python environment following the [upstream instructions](https://github.com/QwenLM/Qwen3-TTS). Install this project's base dependencies there as well. The optional adapter uses the upstream CustomVoice API, a cached or local model, SDPA attention, and one lazy-loaded model per process. It does not download weights during rendering or silently fall back from CUDA.
+
+```sh
+python render_audio.py --db /path/to/sessions.sqlite3 --session SESSION_ID --output ./audio --model /path/to/CustomVoice --voice-a Ryan --voice-b Aiden --limit 4
+```
+
+Use speaker names supported by the selected model; the two voices must be distinct. CPU mode is explicit with `--device cpu`. Use `--start N` to continue from a cursor, or rerun from zero to validate and reuse existing outputs. Each output JSONL event includes the turn, speaker slot, absolute path, sample rate and duration; the next cursor is printed on stderr. This is a finite batch worker, not real-time playback or a supervised continuous TTS queue yet.
+
+Native validation: render two short turns with distinct voices; inspect pronunciation, audio duration, peak memory, inference speed and GPU contention with Ollama. No native Qwen inference has been validated by CI. The mocked tests use synthetic PCM only. Audio and database contain conversation content; protect their permissions, disk usage and retention. Do not publish unscreened model output.

@@ -115,3 +115,17 @@ class SessionStore:
                 "SELECT sessions.*, programs.config FROM sessions LEFT JOIN programs "
                 "ON sessions.id = programs.session_id ORDER BY sessions.rowid DESC"
             )]
+
+
+    def turns_after(self, session_id, start=0, limit=100):
+        """Read an ordered page of committed turns, including the start cursor."""
+        if start < 0 or not 1 <= limit <= 1000:
+            raise ValueError("Invalid turn page")
+        with self.connect() as db:
+            if db.execute("SELECT 1 FROM sessions WHERE id = ?", (session_id,)).fetchone() is None:
+                raise KeyError(f"Unknown session: {session_id}")
+            rows = db.execute(
+                "SELECT number, slot, text FROM turns WHERE session_id = ? AND number >= ? "
+                "ORDER BY number LIMIT ?", (session_id, start, limit)
+            ).fetchall()
+        return [Turn(*row) for row in rows]
