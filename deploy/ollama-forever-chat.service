@@ -1,0 +1,20 @@
+# Example systemd user service; edit paths and session ID before installation.
+[Unit]
+Description=Ollama Forever Chat durable conversation
+StartLimitIntervalSec=600
+StartLimitBurst=5
+
+[Service]
+Type=simple
+WorkingDirectory=%h/ollama-forever-chat
+Environment=OLLAMA_HOST=http://localhost:11434
+ExecStart=%h/ollama-forever-chat/.venv/bin/python %h/ollama-forever-chat/service.py --db %h/.ollama-forever-chat/sessions.sqlite3 --session REPLACE_WITH_EXISTING_SESSION_ID --health %h/.ollama-forever-chat/health.json
+Restart=on-failure
+RestartSec=30
+RestartPreventExitStatus=1
+TimeoutStopSec=30
+UMask=0077
+NoNewPrivileges=true
+
+[Install]
+WantedBy=default.target
