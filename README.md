@@ -51,7 +51,7 @@ The original README described this project as MIT-licensed. A standalone license
 
 ## Durable headless sessions (experimental)
 
-The separate headless runner uses Ollama's structured `/api/chat` endpoint and SQLite. The existing desktop GUI still uses its in-memory conversation engine.
+The separate headless runner uses Ollama's structured, streaming `/api/chat` endpoint and SQLite. The existing desktop GUI still uses its in-memory conversation engine.
 
 ```sh
 python headless.py new --model-a qwen2.5:7b --model-b qwen2.5:7b --topic "How do computers work?" --turns 4
@@ -63,4 +63,17 @@ Replace model names with installed models and SESSION_ID with the emitted ID. Om
 
 By default the database is stored at `~/.ollama-forever-chat/sessions.sqlite3`. To override it, pass `--db /path/to/sessions.sqlite3` before the subcommand. Conversations are stored in plaintext; use a private location and appropriate filesystem permissions. Long-running sessions consume disk space; there is no automatic deletion.
 
-Each reply is committed before it is printed to stdout as JSON Lines, with the session ID and zero-based turn number. Metadata/errors go to stderr. If inference fails or the process exits before a commit, resume regenerates the uncommitted turn. A committed turn is not regenerated even if the process exited before output. Run only one process per session: stale concurrent writers are rejected, but inference may have been duplicated before that check. Automatic service startup, retries, streaming token output, transcript replay, and desktop integration are not implemented yet.
+Each reply is committed before it is printed to stdout as JSON Lines, with the session ID and zero-based turn number. Metadata/errors go to stderr. If inference fails or the process exits before a commit, resume regenerates the uncommitted turn. A committed turn is not regenerated even if the process exited before output. Run only one process per session: stale concurrent writers are rejected, but inference may have been duplicated before that check. Automatic service startup, transcript replay, and desktop integration are not implemented yet.
+
+
+### Streaming and reconnect behavior
+
+Headless new/resume commands consume streamed Ollama NDJSON by default. Only a complete response with a terminal completion frame is checkpointed and printed to stdout. Optional `--preview` displays provisional chunks on stderr; interrupted previews are discarded, and must not be used as committed captions or broadcast audio.
+
+Transient connection failures, incomplete streams and selected temporary HTTP status codes receive up to three retries per turn (2, 4, 8 seconds between attempts). Change the budget with `--retries N`; zero disables retries. Permanent errors and exhausted retries exit nonzero, retaining all previously committed turns. Ctrl+C interrupts the runner, including retry waits. HTTP timeouts are connect/read-inactivity limits, not a hard total wall-clock deadline. Responses exceeding 65,536 characters are rejected.
+
+```sh
+python headless.py resume SESSION_ID --preview --retries 5
+```
+
+For unattended operation, use a supervisor that resumes the existing session ID rather than creating a new session after every restart. A service definition and health telemetry are future work.
