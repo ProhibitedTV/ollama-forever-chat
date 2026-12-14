@@ -40,3 +40,16 @@ def generate_response(model, prompt):
     if not data["response"].strip():
         raise OllamaError("Ollama returned an empty response")
     return data["response"].strip()
+
+
+def chat_response(model, messages):
+    """Request a structured, non-streaming chat turn."""
+    data = _request("POST", "/api/chat", json={
+        "model": model, "messages": messages, "stream": False,
+        "options": {"num_predict": 512},
+    })
+    message = data.get("message") if isinstance(data, dict) else None
+    content = message.get("content") if isinstance(message, dict) else None
+    if not isinstance(content, str) or not content.strip():
+        raise OllamaError("Invalid or empty chat response from Ollama")
+    return content.strip()
