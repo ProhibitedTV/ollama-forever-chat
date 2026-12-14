@@ -76,4 +76,32 @@ Transient connection failures, incomplete streams and selected temporary HTTP st
 python headless.py resume SESSION_ID --preview --retries 5
 ```
 
-For unattended operation, use a supervisor that resumes the existing session ID rather than creating a new session after every restart. A service definition and health telemetry are future work.
+For unattended operation, use a supervisor that resumes the existing session ID rather than creating a new session after every restart. An example systemd user service and health telemetry are described below.
+
+
+## Fixed-session service runner
+
+Create a session once with `headless.py new --model-a MODEL_A --model-b MODEL_B --topic TOPIC --turns 0`. Save the returned session ID, then run a short rehearsal:
+
+```sh
+python service.py --db ~/.ollama-forever-chat/sessions.sqlite3 --session SESSION_ID --health ~/.ollama-forever-chat/health.json --turns 4
+```
+
+Omit `--turns` for ongoing operation. Use a unique health path per session and only one service process for each session. JSONL stdout contains committed turns; the health JSON contains no topic, transcript, or raw exception text. It records the PID, UTC update time, state and durable next-turn cursor. Updates are atomic and occur at generation/retry/commit/exit boundaries, not on a periodic heartbeat. A stale timestamp during inference is not by itself proof of a hung process. A stale snapshot after a crash is possible; check process liveness and the SQLite cursor.
+
+Exit codes: 0 for a clean stop or finite completion, 75 for exhausted transient retries, and 1 for permanent errors or database/output failures. SIGINT and SIGTERM request a clean stop via Python's interrupt handling; a supervisor may terminate a nonresponsive process after its configured timeout. A committed reply is never regenerated, but output lost after commit is not automatically replayed.
+
+### Linux systemd example
+
+Review `deploy/ollama-forever-chat.service`, replace the session ID and adjust paths to match your installation. The example assumes a local Ollama server and a user-owned checkout at ~/ollama-forever-chat. Install the edited file in ~/.config/systemd/user/ and run:
+
+```sh
+systemctl --user daemon-reload
+systemctl --user enable --now ollama-forever-chat.service
+systemctl --user status ollama-forever-chat.service
+journalctl --user -u ollama-forever-chat.service -f
+```
+
+The unit restarts on transient exhaustion or unexpected process failure, except exit 1, with a 30-second delay and bounded start frequency. It resumes the fixed ID, not a new conversation. User service startup before login requires separately configuring systemd lingering if desired. The journal contains conversation text: restrict access and configure retention. Stop with `systemctl --user stop ollama-forever-chat.service`. Windows users can use an external process supervisor with equivalent exit-code policy; no Windows service installer is supplied.
+
+Native acceptance remains required: run a finite rehearsal, interrupt during generation, disconnect Ollama and restore it, kill and restart the service, verify speaker parity/cursor and no duplicate committed turn, and inspect service restart behavior. No live broadcast is started.
