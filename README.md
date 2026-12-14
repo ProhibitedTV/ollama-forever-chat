@@ -105,3 +105,16 @@ journalctl --user -u ollama-forever-chat.service -f
 The unit restarts on transient exhaustion or unexpected process failure, except exit 1, with a 30-second delay and bounded start frequency. It resumes the fixed ID, not a new conversation. User service startup before login requires separately configuring systemd lingering if desired. The journal contains conversation text: restrict access and configure retention. Stop with `systemctl --user stop ollama-forever-chat.service`. Windows users can use an external process supervisor with equivalent exit-code policy; no Windows service installer is supplied.
 
 Native acceptance remains required: run a finite rehearsal, interrupt during generation, disconnect Ollama and restore it, kill and restart the service, verify speaker parity/cursor and no duplicate committed turn, and inspect service restart behavior. No live broadcast is started.
+
+
+## Host personalities and scheduled topics
+
+Create a show with a JSON configuration, for example `examples/technology-roundtable.json`:
+
+```sh
+python headless.py new --model-a MODEL_A --model-b MODEL_B --topic "Fallback topic" --program examples/technology-roundtable.json --turns 8
+```
+
+The configuration contains two distinct host names and persona descriptions, a playlist of 1–100 topics, a segment length of 2–1000 committed turns, and one format: discussion, debate or interview (host A interviews host B). The configuration is validated and saved atomically with the new session. Resume and service mode automatically use the saved configuration; editing the source JSON does not mutate existing sessions. Legacy sessions remain unchanged. The required topic argument is retained for compatibility; when a program is present its playlist overrides the seed.
+
+Segments advance by committed turn count and wrap around the playlist, not by clock time. At a boundary the prompt drops prior segment history; each new segment receives an opening cue and each last turn a closing cue. The transcript remains durable. This reduces context bleed but does not guarantee that models obey personas, avoid repetition, or produce accurate factual claims. There is no external research or broadcast safety filter yet. Host names affect prompts; committed JSONL continues to use stable A/B IDs for compatibility. Program settings are stored in plaintext alongside the transcript.

@@ -1,0 +1,20 @@
+{
+  "hosts": [
+    {
+      "name": "Ada",
+      "persona": "Curious engineering host who explains complex subjects clearly and asks concrete questions."
+    },
+    {
+      "name": "Max",
+      "persona": "Thoughtful technical skeptic who offers counterexamples, practical constraints and grounded alternatives."
+    }
+  ],
+  "topics": [
+    "How local language models work",
+    "The tradeoffs of running a homelab",
+    "Why software reliability matters",
+    "How graphics rendering works"
+  ],
+  "turns_per_topic": 8,
+  "format": "discussion"
+}

@@ -7,12 +7,33 @@ def structured_messages(session, history, max_chars=12000):
         raise ValueError("Context budget must be positive")
     slot = session.next_turn % 2
     speaker, partner = ("A", "B") if slot == 0 else ("B", "A")
-    seed = session.seed[:min(4000, max_chars)]
+    program = session.program
+    instructions = ""
+    if program is not None:
+        segment, topic, offset = program.segment(session.next_turn)
+        speaker = program.hosts[slot].name
+        partner = program.hosts[1-slot].name
+        mode = {
+            "discussion": "Explore the subject together, offering different examples.",
+            "debate": "Challenge claims respectfully with reasons and counterarguments; do not invent facts.",
+            "interview": ("Ask focused follow-up questions." if slot == 0 else
+                          "Answer concretely, acknowledge uncertainty, and offer examples."),
+        }[program.format]
+        stage = ("Open this segment with a fresh angle." if offset == 0 else
+                 "Conclude this segment with a concise takeaway." if offset == program.turns_per_topic - 1 else
+                 "Advance the conversation with a new point, not a repeated summary.")
+        instructions = f" Your persona: {program.hosts[slot].persona}. {mode} {stage}"
+        seed = topic[:min(4000, max_chars)]
+        # Topic changes are based only on the committed cursor, not wall time.
+        history = [turn for turn in history if turn.number // program.turns_per_topic == segment]
+    else:
+        seed = session.seed[:min(4000, max_chars)]
     messages = [{
         "role": "system",
-        "content": f"You are Agent {speaker} in a conversation with Agent {partner}. "
+        "content": (f"You are {speaker} in a conversation with {partner}. " if program else
+                    f"You are Agent {speaker} in a conversation with Agent {partner}. ") +
                    "Discuss the user's topic naturally, add new ideas, avoid repeating "
-                   "earlier replies, and speak only for yourself.",
+                   "earlier replies, and speak only for yourself." + instructions,
     }, {"role": "user", "content": "Topic: " + seed}]
     remaining = max_chars - len(seed)
     recent = []
@@ -20,7 +41,7 @@ def structured_messages(session, history, max_chars=12000):
         if remaining <= 0:
             break
         own = turn.slot == slot
-        label = "" if own else f"Agent {partner}: "
+        label = "" if own else (f"{partner}: " if program else f"Agent {partner}: ")
         if remaining <= len(label):
             break
         content = label + turn.text[-(remaining - len(label)):]

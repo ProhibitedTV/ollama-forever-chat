@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from pathlib import Path
 import sqlite3
 import uuid
+from programming import Program
 
 
 class SessionConflict(RuntimeError):
@@ -17,6 +18,7 @@ class Session:
     model_b: str
     seed: str
     next_turn: int
+    program: Program | None = None
 
 
 @dataclass(frozen=True)
@@ -39,6 +41,10 @@ class SessionStore:
                     seed TEXT NOT NULL,
                     next_turn INTEGER NOT NULL DEFAULT 0 CHECK(next_turn >= 0)
                 );
+                CREATE TABLE IF NOT EXISTS programs (
+                    session_id TEXT PRIMARY KEY REFERENCES sessions(id),
+                    config TEXT NOT NULL
+                );
                 CREATE TABLE IF NOT EXISTS turns (
                     session_id TEXT NOT NULL REFERENCES sessions(id),
                     number INTEGER NOT NULL CHECK(number >= 0),
@@ -55,29 +61,37 @@ class SessionStore:
             with db:
                 yield db
 
-    def create(self, model_a, model_b, seed):
+    def create(self, model_a, model_b, seed, program=None):
         if not all(isinstance(value, str) and value.strip()
                    for value in (model_a, model_b, seed)):
             raise ValueError("Both models and the initial topic are required")
-        session = Session(uuid.uuid4().hex, model_a.strip(), model_b.strip(), seed.strip(), 0)
+        if program is not None and not isinstance(program, Program):
+            raise ValueError("Expected a validated Program")
+        session = Session(uuid.uuid4().hex, model_a.strip(), model_b.strip(), seed.strip(), 0, program)
         with self.connect() as db:
             db.execute("INSERT INTO sessions VALUES (?, ?, ?, ?, ?)",
                        (session.id, session.model_a, session.model_b, session.seed, 0))
+            if program is not None:
+                db.execute("INSERT INTO programs VALUES (?, ?)", (session.id, program.to_json()))
         return session
+
+    @staticmethod
+    def decode(row):
+        return Session(*row[:5], Program.from_json(row[5]) if row[5] is not None else None)
 
     def snapshot(self, session_id, limit=10):
         if limit < 1:
             raise ValueError("History limit must be positive")
         with self.connect() as db:
             db.execute("BEGIN")
-            row = db.execute("SELECT * FROM sessions WHERE id = ?", (session_id,)).fetchone()
+            row = db.execute("SELECT sessions.*, programs.config FROM sessions LEFT JOIN programs ON sessions.id = programs.session_id WHERE sessions.id = ?", (session_id,)).fetchone()
             if row is None:
                 raise KeyError(f"Unknown session: {session_id}")
             rows = db.execute(
                 "SELECT number, slot, text FROM turns WHERE session_id = ? "
                 "ORDER BY number DESC LIMIT ?", (session_id, limit)
             ).fetchall()
-        return Session(*row), [Turn(*row) for row in reversed(rows)]
+        return self.decode(row), [Turn(*row) for row in reversed(rows)]
 
     def append(self, session_id, expected_turn, text):
         if not isinstance(text, str) or not text.strip():
@@ -97,6 +111,7 @@ class SessionStore:
 
     def sessions(self):
         with self.connect() as db:
-            return [Session(*row) for row in db.execute(
-                "SELECT * FROM sessions ORDER BY rowid DESC"
+            return [self.decode(row) for row in db.execute(
+                "SELECT sessions.*, programs.config FROM sessions LEFT JOIN programs "
+                "ON sessions.id = programs.session_id ORDER BY sessions.rowid DESC"
             )]
