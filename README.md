@@ -150,3 +150,18 @@ This profile expects 24 kHz PCM16 input, downmixes stereo to mono, targets -20 d
 A `*.clip.json` file is the durable readiness marker, published only after its WAV. It contains the caption, agent, turn, filename, sample rate, clip duration, and clip-relative caption start/end (excluding the pause). These are utterance-level timing estimates, not word alignment or a synchronized live player. Console events are diagnostic; consumers should read ready manifests in order and validate the WAV before use. Startup checks ready-prefix consistency and file presence, not the integrity of every historical WAV. Do not delete individual queue entries while the producer is running. The queue and transcript grow indefinitely; retention/backpressure and a playback consumer remain future work.
 
 Native rehearsal must verify actual Qwen output format, sound levels, voice quality, GPU contention, and sustained generation/playback rates before broadcast. No audio device, OBS connection, or public stream is opened by this worker.
+
+
+## Buffered local recording rehearsal
+
+Use the queue directory printed by `audio_worker.py` (the session/profile subdirectory, not its parent):
+
+```sh
+python record_show.py --queue /path/to/queue --session SESSION_ID --output ./rehearsal-001 --turns 8 --prebuffer 2 --timeout 30
+```
+
+The finite recorder waits for the initial ready buffer, then reads the next clips in order. A missing manifest waits up to the per-clip timeout; corrupt or inconsistent ready entries fail immediately. It validates actual PCM and metadata before publishing a new recording directory containing `show.wav`, `show.vtt` and `report.json`. The report includes frame counts, duration and waiting statistics. Captions are timed using cumulative sample counts, excluding inter-host pauses, and text is escaped for WebVTT. There is no word-level alignment.
+
+A restart can repeat the same range or start a new recording at the report's next_turn using `--start`; no consumed files are deleted. The recorder is offline assembly, not wall-clock-paced playback: waiting for a new clip does not insert fabricated silence or advance media time. If a clip times out or fails validation, no completed recording directory is published. Use a new destination, a single writer, and an immutable queue. A hard kill may leave a hidden staging directory; remove it only after the process exits. Classic WAV size limits apply.
+
+Listen to the resulting local file and inspect its captions, levels and timing before proceeding toward live output. No OBS, Icecast, audio device or external stream is opened.
