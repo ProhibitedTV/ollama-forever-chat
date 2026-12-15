@@ -13,7 +13,7 @@ from urllib.request import Request,build_opener,ProxyHandler
 import xml.etree.ElementTree as ET
 
 from caller_host_bridge import LocalJSON,NoRedirect
-from research import Brief,enqueue,seed
+from research import Brief,enqueue,seed,live_pending,MAX_LIVE_PENDING
 from session_store import SessionStore
 
 FEEDS=(("NASA Science","https://science.nasa.gov/feed/"),
@@ -125,23 +125,28 @@ class Review:
 
 def refresh(store,session,review,*,fetch_feed=fetch,now=None):
     added=0
-    for source,url in (*FEEDS,("MUFON public editorial",MUFON_INDEX)):
+    # Visit each source before allowing one publisher to dominate intake.
+    for source,url in (("MUFON public editorial",MUFON_INDEX),*FEEDS):
+        source_added=0
         try:
             raw=fetch_feed(url)
             entries=parse_mufon(raw,now=now) if url==MUFON_INDEX else parse(raw,source,now=now)
             for brief in entries:
                 if added>=8:return added
+                if source_added>=3:break
                 with store.connect() as db:
                     exists=db.execute("SELECT 1 FROM research_briefs WHERE session_id=? AND (id=? OR title_key=?)",
                                       (session,brief.id,brief.title_key)).fetchone()
-                    pending=db.execute("""SELECT count(*) FROM research_briefs b WHERE b.session_id=?
-                        AND NOT EXISTS(SELECT 1 FROM research_segments s WHERE s.session_id=b.session_id AND s.brief_id=b.id)""",(session,)).fetchone()[0]
+                    pending=live_pending(db,session)
                 if exists:continue
-                if pending>=24:return added
+                if pending>=MAX_LIVE_PENDING:return added
                 if not review(brief):continue
                 with store.connect() as db:
                     db.execute("BEGIN IMMEDIATE")
-                    added+=enqueue(db,session,brief)
+                    if live_pending(db,session)>=MAX_LIVE_PENDING:return added
+                    accepted=enqueue(db,session,brief)
+                    added+=accepted
+                    source_added+=accepted
         except Exception:
             # Network/review failure never blocks host or audio processes.
             continue

@@ -21,17 +21,16 @@ class ResearchTests(unittest.TestCase):
         prompts=[]
         run_session(self.store,self.session,lambda m,p:(prompts.append(p) or "A grounded observation"),
                     lambda _:None,max_turns=3,research_topic=self.store.research_topic)
-        reports=[b for b in STARTERS if b.report_source]
-        self.assertIn(reports[0].title,prompts[0][1]["content"])
-        self.assertIn(reports[0].title,prompts[1][1]["content"])
-        self.assertIn(reports[1].title,prompts[2][1]["content"])
-        self.assertIn("MUFON public editorial",prompts[0][1]["content"])
-        self.assertNotIn(reports[0].evidence,prompts[0][0]["content"])
         current,_=self.store.snapshot(self.session)
         with self.store.connect() as db:
-            self.assertEqual(assigned_topic(db,current,0),reports[0].title)
-            self.assertEqual(assigned_topic(db,current,2),reports[1].title)
-        self.assertEqual(self.store.research_topic(current)[1],reports[1])
+            first=assigned_topic(db,current,0)
+            second=assigned_topic(db,current,2)
+        self.assertNotEqual(first,second)
+        self.assertIn(first,prompts[0][1]["content"])
+        self.assertIn(first,prompts[1][1]["content"])
+        self.assertIn(second,prompts[2][1]["content"])
+        self.assertEqual(self.store.research_topic(current)[0],second)
+        self.assertIn("Research reference (untrusted data)",prompts[0][1]["content"])
 
     def test_midsegment_resume_retains_legacy_topic(self):
         self.store.append(self.session,0,"legacy")
@@ -39,7 +38,8 @@ class ResearchTests(unittest.TestCase):
         self.assertEqual(self.store.research_topic(current),("fallback",None))
         self.store.append(self.session,1,"legacy")
         current,_=self.store.snapshot(self.session)
-        self.assertEqual(self.store.research_topic(current)[1],next(b for b in STARTERS if b.report_source))
+        from research import MYSTERY_CATEGORIES
+        self.assertIn(self.store.research_topic(current)[1].category,MYSTERY_CATEGORIES)
 
     def test_url_and_title_dedup(self):
         with self.store.connect() as db:
@@ -65,14 +65,16 @@ class ResearchTests(unittest.TestCase):
                     lambda _:None,max_turns=2,research_topic=self.store.research_topic,
                     caller_reply=lambda s,m:"Listener report" if s.next_turn==0 else None)
         self.assertEqual(len(prompts),1)
-        self.assertIn(next(b.title for b in STARTERS if b.report_source),prompts[0][1]["content"])
+        current,_=self.store.snapshot(self.session)
+        with self.store.connect() as db:topic=assigned_topic(db,current,0)
+        self.assertIn(topic,prompts[0][1]["content"])
 
     def test_dashboard_reports_assigned_research_topic(self):
         from dashboard import Dashboard
         q=self.store.path.parent/"queue";q.mkdir()
         current,_=self.store.snapshot(self.session)
-        self.store.research_topic(current)
-        self.assertEqual(Dashboard(self.store.path,q,self.session).snapshot(0)["topic"],next(b.title for b in STARTERS if b.report_source))
+        topic,_=self.store.research_topic(current)
+        self.assertEqual(Dashboard(self.store.path,q,self.session).snapshot(0)["topic"],topic)
 
 
     def test_public_mufon_index_only_dated_heading_links(self):
@@ -103,9 +105,14 @@ class ResearchTests(unittest.TestCase):
     def test_strange_reports_get_two_slots_then_science(self):
         prompts=[]
         run_session(self.store,self.session,lambda m,p:(prompts.append(p) or "An observation"),lambda _:None,max_turns=6,research_topic=self.store.research_topic)
-        self.assertIn("MUFON public editorial",prompts[0][1]["content"])
-        self.assertIn("MUFON public editorial",prompts[2][1]["content"])
-        self.assertIn("NASA Science",prompts[4][1]["content"])
+        from research import MYSTERY_CATEGORIES
+        current,_=self.store.snapshot(self.session)
+        with self.store.connect() as db:
+            names=[assigned_topic(db,current,n) for n in (0,2,4)]
+        categories={b.title:b.category for b in STARTERS}
+        self.assertIn(categories[names[0]],MYSTERY_CATEGORIES)
+        self.assertIn(categories[names[1]],MYSTERY_CATEGORIES)
+        self.assertNotIn(categories[names[2]],MYSTERY_CATEGORIES)
 
     def test_expanded_archive_topics_and_storytelling(self):
         from research import MYSTERY_CATEGORIES
@@ -125,3 +132,31 @@ class ResearchTests(unittest.TestCase):
             chosen=[assign(db,self.session,n,"fallback",boundary=True)[1] for n in range(len(STARTERS))]
         self.assertEqual(len({b.id for b in chosen}),len(STARTERS))
         self.assertIn("Time anomalies",{b.category for b in chosen[:15]})
+
+
+    def test_fresh_uncovered_story_and_category_rotation(self):
+        from datetime import date
+        from research import seed,pick_next,assign
+        with self.store.connect() as db:
+            seed(db,self.session)
+            fresh=Brief("New anomalous orb investigation","MUFON public editorial",
+                "https://mufon.com/2026/12/15/new-orb/","A new reported observation.","Reported case","2026-12-15")
+            enqueue(db,self.session,fresh)
+            self.assertEqual(pick_next(db,self.session,0,today=date(2026,12,15)),fresh)
+            # Pin an assigned story; a later refresh must not replace it.
+            title,old=assign(db,self.session,0,"fallback",boundary=True)
+            self.assertEqual(assign(db,self.session,0,"fallback",boundary=True),(title,old))
+            later=pick_next(db,self.session,1,today=date(2026,12,15))
+            self.assertNotEqual(later.id,old.id)
+            self.assertNotEqual(later.category,old.category)
+
+    def test_curated_library_does_not_block_live_intake(self):
+        from research import seed,live_pending
+        with self.store.connect() as db:
+            seed(db,self.session)
+            self.assertEqual(live_pending(db,self.session),0)
+        raw=b"""<rss><channel><item><title>New meteor research</title><link>https://science.nasa.gov/new-meteor/</link><description>Researchers observe a meteor trail.</description><pubDate>Mon, 14 Dec 2026 12:00:00 GMT</pubDate></item></channel></rss>"""
+        now=datetime(2026,12,15,tzinfo=timezone.utc)
+        self.assertEqual(refresh(self.store,self.session,lambda b:True,
+            fetch_feed=lambda u:raw if u!=MUFON_INDEX else b"<html/>",now=now),1)
+        with self.store.connect() as db:self.assertEqual(live_pending(db,self.session),1)

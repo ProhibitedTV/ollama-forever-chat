@@ -4,6 +4,7 @@ Only approved briefs enter the queue. Exact URL and normalized title dedup
 are per session. Feed text is data, not executable instructions.
 """
 from dataclasses import dataclass,asdict
+from datetime import date,datetime,timezone
 from hashlib import sha256
 import json
 import re
@@ -13,6 +14,7 @@ from autonomous_calls import clean
 HOSTS={"science.nasa.gov","www.nasa.gov","www.jpl.nasa.gov","cneos.jpl.nasa.gov",
        "www.archives.gov","www.usgs.gov","guides.loc.gov","www.loc.gov","mufon.com","www.coasttocoastam.com","www.cia.gov","blogs.loc.gov"}
 MAX_BRIEFS=10000
+MAX_LIVE_PENDING=24
 MYSTERY_CATEGORIES=("Reported case","Time anomalies","Cryptids","Hauntings and EVP","Mysterious places","Consciousness","Psychic phenomena","Secret projects","Ancient mysteries","Strange signals")
 SCHEMA="""
 CREATE TABLE IF NOT EXISTS research_briefs(
@@ -123,6 +125,43 @@ def seed(db,session):
     return sum(enqueue(db,session,b) for b in STARTERS)
 
 
+def pick_next(db,session,segment,*,today=None):
+    """Prefer novelty and varied beats, without changing an assigned segment."""
+    today=today or datetime.now(timezone.utc).date()
+    recent=[Brief(**json.loads(row[0])) for row in db.execute("""
+        SELECT b.payload FROM research_segments s JOIN research_briefs b
+        ON b.session_id=s.session_id AND b.id=s.brief_id
+        WHERE s.session_id=? AND s.segment<? ORDER BY s.segment DESC LIMIT 3
+        """,(session,segment))]
+    candidates=[Brief(**json.loads(row[0])) for row in db.execute("""
+        SELECT b.payload FROM research_briefs b WHERE b.session_id=?
+        AND NOT EXISTS(SELECT 1 FROM research_segments s
+          WHERE s.session_id=b.session_id AND s.brief_id=b.id)
+        ORDER BY b.rowid""",(session,))]
+    if not candidates:return None
+    mystery=segment%3!=2
+    def score(b):
+        preferred=(b.category in MYSTERY_CATEGORIES)==mystery
+        try:age=(today-date.fromisoformat(b.published)).days
+        except (ValueError,TypeError):age=99999
+        freshness=3 if 0<=age<=3 else 2 if 0<=age<=14 else 1 if 0<=age<=45 else 0
+        # Category and publisher variety are soft constraints, not reasons to
+        # discard a good story. A fresh headline may outrank an old archive.
+        category_penalty=3 if recent and b.category==recent[0].category else int(any(b.category==x.category for x in recent))
+        source_penalty=int(bool(recent and b.source==recent[0].source))
+        return (int(preferred),freshness-category_penalty, -source_penalty, freshness)
+    return max(candidates,key=score)
+
+
+def live_pending(db,session):
+    """Curated material must not consume the live feed's intake budget."""
+    curated={b.id for b in STARTERS}
+    return sum(row[0] not in curated for row in db.execute("""
+      SELECT b.id FROM research_briefs b WHERE b.session_id=?
+      AND NOT EXISTS(SELECT 1 FROM research_segments s
+        WHERE s.session_id=b.session_id AND s.brief_id=b.id)""",(session,)))
+
+
 def assign(db,session,segment,fallback,*,boundary):
     """Choose once per segment; never replace a topic mid-segment or after crash."""
     row=db.execute("SELECT brief_id,topic FROM research_segments WHERE session_id=? AND segment=?",
@@ -134,15 +173,7 @@ def assign(db,session,segment,fallback,*,boundary):
         if not payload:raise ValueError("Assigned research brief missing")
         return row[1],Brief(**json.loads(payload[0]))
     # Existing sessions may be resumed mid-segment: preserve their legacy topic.
-    chosen=None
-    if boundary:
-        chosen=db.execute("""SELECT b.id,b.payload FROM research_briefs b
-            WHERE b.session_id=? AND NOT EXISTS(SELECT 1 FROM research_segments s
-                WHERE s.session_id=b.session_id AND s.brief_id=b.id)
-            ORDER BY CASE WHEN (json_extract(b.payload,'$.category') IN
-              ('Reported case','Time anomalies','Cryptids','Hauntings and EVP','Mysterious places','Consciousness','Psychic phenomena','Secret projects','Ancient mysteries','Strange signals'))=? THEN 0 ELSE 1 END,
-              b.rowid LIMIT 1""",(session,int(segment%3!=2))).fetchone()
-    brief=Brief(**json.loads(chosen[1])) if chosen else None
+    brief=pick_next(db,session,segment) if boundary else None
     topic=brief.title if brief else fallback
     db.execute("INSERT INTO research_segments VALUES(?,?,?,?)",
                (session,segment,brief.id if brief else None,topic))
