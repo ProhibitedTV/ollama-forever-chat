@@ -1,5 +1,5 @@
 """SQLite-backed station checkpoints. Single playout consumer per database."""
-from contextlib import contextmanager
+from contextlib import contextmanager, closing
 from dataclasses import asdict
 import json
 from pathlib import Path
@@ -17,21 +17,10 @@ class PlayoutJournal:
     """
     def __init__(self, database, queue, session, cues, *, start=0,
                  turns_per_segment=4, buffer_seconds=15):
-        self.database = Path(database).resolve()
-        self.queue = Path(queue).resolve(strict=True)
-        if not self.queue.is_dir() or not isinstance(session, str) or not session.strip():
-            raise ValueError("Invalid queue or session")
-        self.session = session
-        self.cues = tuple(cues)
-        self.options = dict(start=start, turns_per_segment=turns_per_segment,
-                            buffer_seconds=buffer_seconds)
-        self.by_id = {cue.id: cue for cue in self.cues}
+        self.configure(database, queue, session, cues, start=start,
+                       turns_per_segment=turns_per_segment, buffer_seconds=buffer_seconds)
         initial = self.new_scheduler()
-        # Pin cue order, metadata and paths; changing any requires a new journal.
-        config = json.dumps({"schema": 1, "queue": str(self.queue), "session": session,
-                             "options": self.options,
-                             "cues": [{**asdict(c), "path": str(c.path)} for c in self.cues]},
-                            sort_keys=True, allow_nan=False)
+        config = self.config_json()
         with self.transaction() as db:
             db.execute("CREATE TABLE IF NOT EXISTS checkpoint ("
                        "id INTEGER PRIMARY KEY CHECK(id=1), config TEXT NOT NULL, state TEXT NOT NULL)")
@@ -42,6 +31,61 @@ class PlayoutJournal:
             stored = db.execute("SELECT config FROM checkpoint WHERE id=1").fetchone()[0]
             if stored != config:
                 raise ValueError("Journal belongs to a different session, queue or configuration")
+
+    def configure(self,database,queue,session,cues,*,start=0,turns_per_segment=4,buffer_seconds=15):
+        self.database=Path(database).resolve()
+        self.queue=Path(queue).resolve(strict=True)
+        if not self.queue.is_dir() or not isinstance(session,str) or not session.strip():
+            raise ValueError("Invalid queue or session")
+        self.session=session
+        self.cues=tuple(cues)
+        self.options=dict(start=start,turns_per_segment=turns_per_segment,buffer_seconds=buffer_seconds)
+        self.by_id={cue.id:cue for cue in self.cues}
+
+    def config_json(self):
+        # Shared serialization for real initialization and read-only preflight.
+        return json.dumps({"schema":1,"queue":str(self.queue),"session":self.session,
+            "options":self.options,"cues":[{**asdict(c),"path":str(c.path)} for c in self.cues]},
+            sort_keys=True,allow_nan=False)
+
+    @classmethod
+    def inspect_existing(cls,database,queue,session,cues,output,*,conversation_cursor):
+        """Validate the existing journal without initializing or advancing it."""
+        path=Path(database)
+        if not path.exists():
+            if Path(output).is_dir() and any(Path(output).iterdir()):
+                raise ValueError("Existing playout output has no journal; choose a clean workspace")
+            return None
+        if not path.is_file() or not Path(queue).is_dir():
+            raise ValueError("Existing journal requires its original queue")
+        obj=cls.__new__(cls)
+        obj.configure(path,queue,session,cues)
+        try:
+            with closing(sqlite3.connect(obj.database.as_uri()+"?mode=ro",uri=True,timeout=2)) as db:
+                db.execute("BEGIN")
+                row=db.execute("SELECT config FROM checkpoint WHERE id=1").fetchone()
+                if row is None or row[0]!=obj.config_json():
+                    raise ValueError("Journal belongs to a different session, queue or configuration")
+                s=obj.load(db)
+                if s.cursor>conversation_cursor:
+                    raise ValueError("Journal cursor ahead of conversation")
+                count,first,last=db.execute("SELECT count(*),min(sequence),max(sequence) FROM completed").fetchone()
+                if count!=s.sequence or (count and (first!=0 or last!=count-1)):
+                    raise ValueError("Journal completed sequence inconsistent")
+                binding=db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='recording_sink'").fetchone()
+                row=db.execute("SELECT output FROM recording_sink WHERE id=1").fetchone() if binding else None
+                if (row and row[0]!=str(Path(output).resolve())) or (not row and s.sequence):
+                    raise ValueError("Journal recording directory mismatch")
+                if row and not Path(output).is_dir():
+                    raise ValueError("Original recording directory missing")
+                if s.pending and s.pending.kind=="speech":
+                    clips=ready_window(obj.queue,session,s.cursor,limit=1)
+                    if not clips or clips[0].frames!=s.pending.speech_frames:
+                        raise ValueError("Pending speech missing or changed")
+                return {"cursor":s.cursor,"sequence":s.sequence,
+                        "pending":obj.event_data(s.pending)}
+        except (sqlite3.Error,KeyError,TypeError,IndexError) as exc:
+            raise ValueError("Invalid or unavailable existing playout journal") from exc
 
     @contextmanager
     def transaction(self):

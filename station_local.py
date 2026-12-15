@@ -18,6 +18,7 @@ from audio_mastering import PROFILE
 from audio_spool import AudioProfile
 from qwen_voice import QwenVoice
 from station_scheduler import load_catalog
+from playout_journal import PlayoutJournal
 import station_supervisor
 
 SCHEMA="night-signal-local-v1"
@@ -113,6 +114,7 @@ def plan(d,*,environ=None):
         separate(source)
     for target in writable+(queue,):
         if target.exists() and not target.is_dir():raise ValueError("Runtime directory is a file")
+    resume=PlayoutJournal.inspect_existing(journal,queue,session,cues,output,conversation_cursor=cursor)
     common=["--db",str(db),"--session",session]
     ahead=integer(d.get("max_ahead_turns",12),"max_ahead_turns",4,100)
     hosts=common+["--health",str(host_health),"--playout-journal",str(journal),"--playout-queue",str(queue),"--max-ahead-turns",str(ahead)]
@@ -145,7 +147,7 @@ def plan(d,*,environ=None):
     if "keep_event_audio" in d:
         services[-1]["args"]+=["--keep-event-audio",str(integer(d["keep_event_audio"],"keep_event_audio",1,10000))]
     return {"disk_paths":[root,db.parent],"minimum_free_gib":min_free,"workspace":root,"queue":queue,"state":state,"output":output,"supervisor_health":sup_health,
-            "manifest":{"services":services},"session_cursor":cursor,"approved_cues":len(cues),
+            "manifest":{"services":services},"session_cursor":cursor,"resume_checkpoint":resume,"approved_cues":len(cues),
             "free_gib":round(free/GIB,2),"database_free_gib":round(db_free/GIB,2)}
 
 

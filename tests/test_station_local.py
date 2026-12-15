@@ -117,3 +117,47 @@ class LocalStationTests(unittest.TestCase):
         self.assertEqual(h[h.index("--playout-queue")+1],p[p.index("--queue")+1])
         self.assertEqual(h[h.index("--max-ahead-turns")+1],"8")
         with self.assertRaises(ValueError):plan(dict(self.d,max_ahead_turns=2))
+
+
+    def test_existing_checkpoint_preflight_is_read_only(self):
+        from playout_journal import PlayoutJournal
+        from station_scheduler import load_catalog
+        from playout_record import pin_output
+        p=plan(self.d)
+        for k in ("queue","state","output"):p[k].mkdir(parents=True)
+        journal=PlayoutJournal(p["state"]/"playout.sqlite3",p["queue"],self.d["session"],load_catalog(self.d["music_catalog"]))
+        pin_output(journal,p["output"])
+        event=journal.next_event()
+        before=journal.database.read_bytes()
+        resumed=plan(self.d)
+        self.assertEqual(resumed["resume_checkpoint"]["cursor"],0)
+        self.assertEqual(resumed["resume_checkpoint"]["pending"],journal.event_data(event))
+        self.assertEqual(journal.database.read_bytes(),before)
+        # A voice change implies a different queue. Even if it exists, the
+        # original journal must reject the incompatible profile.
+        from audio_spool import AudioProfile
+        from audio_mastering import PROFILE
+        from qwen_voice import QwenVoice
+        q=p["queue"].parent/AudioProfile(QwenVoice(self.d["tts_model"]).identity+":"+PROFILE,"Ryan","Vivian").key
+        q.mkdir()
+        with self.assertRaisesRegex(ValueError,"different session, queue or configuration"):
+            plan(dict(self.d,voice_b="Vivian"))
+        self.assertEqual(journal.database.read_bytes(),before)
+
+    def test_orphaned_playout_output_without_journal_rejected(self):
+        p=plan(self.d)
+        p["output"].mkdir()
+        (p["output"]/"unrelated.txt").write_text("do not overwrite")
+        with self.assertRaisesRegex(ValueError,"no journal"):plan(self.d)
+        self.assertTrue((p["output"]/"unrelated.txt").is_file())
+
+    def test_resume_refuses_lost_output_directory(self):
+        from playout_journal import PlayoutJournal
+        from station_scheduler import load_catalog
+        from playout_record import pin_output
+        p=plan(self.d)
+        for k in ("queue","state","output"):p[k].mkdir(parents=True)
+        j=PlayoutJournal(p["state"]/"playout.sqlite3",p["queue"],self.d["session"],load_catalog(self.d["music_catalog"]))
+        pin_output(j,p["output"])
+        p["output"].rmdir()
+        with self.assertRaisesRegex(ValueError,"recording directory missing"):plan(self.d)
