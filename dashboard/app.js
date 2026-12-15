@@ -87,7 +87,7 @@ function showStationHealth(data) {
 }
 function showSupervisor(data) {
   const h=data.supervisor_health;
-  set("supervisorHealth",!data.supervisor_health_configured?"Supervisor not configured":!h?"Supervisor telemetry unavailable":h.stale?"Supervisor telemetry stale · "+h.age_seconds+" s old":"Process status · "+h.age_seconds+" s old");
+  set("supervisorHealth",!data.supervisor_health_configured?"Supervisor not configured":!h?"Supervisor telemetry unavailable":h.result?"Last run: "+h.result.reason.replaceAll("_"," ")+" · exit "+h.result.exit_code:h.stale?"Supervisor telemetry stale · "+h.age_seconds+" s old":"Process status · "+h.age_seconds+" s old");
   el("serviceList").replaceChildren(...(h&&!h.stale?h.services:[]).map(s=>{
     const li=document.createElement("li");
     li.textContent=s.role+" · "+s.state+" · "+s.restarts+" restart(s)"+(s.state==="backoff"?" · retry in "+s.retry_in_seconds+" s":s.state==="running"?" · "+Math.floor(s.uptime_seconds)+" s uptime":"")+(s.exit_code!==null?" · last exit "+s.exit_code:"");

@@ -18,6 +18,7 @@ ROOT=Path(__file__).resolve().parent
 SCRIPTS={"hosts":"service.py","tts":"audio_worker.py","callers":"call_console.py",
          "dashboard":"dashboard.py","telemetry":"station_health.py","voicemail":"voicemail.py","playout":"persistent_playout.py","presentation":"presentation.py"}
 STATES=("starting","running","backoff","stopped","exhausted","failed","terminating")
+OUTCOMES={"completed":0,"degraded":1,"disk_guard":1,"interrupted":130,"supervisor_error":1}
 # Host exit 1 represents permanent failure; retry only its documented temporary status.
 RETRY_CODES={"hosts":{75},"callers":{75},"tts":{1},"dashboard":{1},"telemetry":{1},"voicemail":{75},"playout":{75},"presentation":{1}}
 
@@ -187,9 +188,14 @@ def read(path,*,now=None):
         with Path(path).open("rb") as f:raw=f.read(16385)
         if len(raw)>16384:return None
         d=json.loads(raw)
-        if (not isinstance(d,dict) or set(d)!={"schema","updated_at","services"}
+        if (not isinstance(d,dict) or set(d) not in ({"schema","updated_at","services"},{"schema","updated_at","services","result"})
                 or d["schema"]!=SCHEMA or not isinstance(d["services"],list)
                 or not 1<=len(d["services"])<=len(SCRIPTS)):return None
+        if "result" in d:
+            result=d["result"]
+            if (not isinstance(result,dict) or set(result)!={"reason","exit_code"}
+                    or not isinstance(result["reason"],str) or result["reason"] not in OUTCOMES
+                    or type(result["exit_code"]) is not int or result["exit_code"]!=OUTCOMES[result["reason"]]):return None
         roles=set()
         for s in d["services"]:
             if (not isinstance(s,dict) or set(s)!={"role","state","restarts","consecutive_failures","exit_code","uptime_seconds","retry_in_seconds"}
@@ -208,9 +214,10 @@ def read(path,*,now=None):
     except (OSError,ValueError,TypeError,OverflowError):return None
 
 
-def publish(path,children,now):
+def publish(path,children,now,*,reason=None):
     data={"schema":SCHEMA,"updated_at":datetime.now(timezone.utc).isoformat(),
           "services":[c.report(now) for c in children]}
+    if reason is not None:data["result"]={"reason":reason,"exit_code":OUTCOMES[reason]}
     tmp=None
     try:
         with tempfile.NamedTemporaryFile(mode="w",encoding="utf-8",dir=path.parent,delete=False) as f:
@@ -247,7 +254,10 @@ def rehearsal_result(children):
     if player is None:raise ValueError("Rehearsal requires playout role")
     if player.state in ("failed","exhausted"):return 1
     if player.state=="stopped":
-        return int(any(c.state in ("failed","exhausted") for c in children))
+        # A restarted player may complete a fresh full duration, but that
+        # cannot establish continuity of the original rehearsal. Producer
+        # restarts are expected; all other roles must be running at completion.
+        return int(player.restarts>0 or any(c is not player and c.state!="running" for c in children))
     return None
 
 
@@ -285,26 +295,32 @@ def main(argv=None):
     children=[Child(s) for s in specs]
     def terminate(*_):raise KeyboardInterrupt
     previous=signal.signal(signal.SIGTERM,terminate)
+    reason="supervisor_error"
     try:
         while True:
             now=monotonic()
             if a.disk_path and not disk_safe(a.disk_path,a.minimum_free_gib):
                 print("Station stopped: runtime disk guard",file=sys.stderr,flush=True)
+                reason="disk_guard"
                 return 1
             for c in children:c.tick(now,launch)
             publish(path,children,now)
             if a.stop_with_playout:
                 result=rehearsal_result(children)
-                if result is not None:return result
+                if result is not None:
+                    reason="completed" if result==0 else "degraded"
+                    return result
             if all(c.state in ("stopped","failed","exhausted") for c in children):
-                return 1 if any(c.state!="stopped" for c in children) else 0
+                reason="degraded" if any(c.state!="stopped" for c in children) else "completed"
+                return OUTCOMES[reason]
             sleep(1)
     except KeyboardInterrupt:
-        return 0
+        reason="interrupted"
+        return 130
     finally:
         try:
             stop_children(children)
-            publish(path,children,monotonic())
+            publish(path,children,monotonic(),reason=reason)
         finally:
             signal.signal(signal.SIGTERM,previous)
         # If child termination raises, preserve the lease for manual inspection.

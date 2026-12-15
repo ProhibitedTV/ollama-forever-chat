@@ -59,6 +59,7 @@ class LocalStationTests(unittest.TestCase):
         a,b=Child(Spec("playout",())),Child(Spec("hosts",()))
         self.assertIsNone(rehearsal_result([a,b]))
         a.state="stopped"
+        b.state="running"
         self.assertEqual(rehearsal_result([a,b]),0)
         b.state="failed"
         self.assertEqual(rehearsal_result([a,b]),1)

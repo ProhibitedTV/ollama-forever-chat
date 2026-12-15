@@ -133,3 +133,30 @@ class SupervisorTests(unittest.TestCase):
             for invalid in (args+["--reference","x.wav"],args[:-1]+["86400"],args[1:]):
                 write(invalid)
                 with self.assertRaises(ValueError):load_config(path)
+
+
+    def test_rehearsal_distinguishes_player_restart_from_producer_restart(self):
+        from station_supervisor import rehearsal_result
+        player,hosts=Child(Spec("playout",())),Child(Spec("hosts",()))
+        player.state="stopped";hosts.state="running"
+        hosts.restarts=1
+        self.assertEqual(rehearsal_result([player,hosts]),0)
+        player.restarts=1
+        self.assertEqual(rehearsal_result([player,hosts]),1)
+        player.restarts=0
+        for state in ("starting","backoff","failed","stopped","exhausted","terminating"):
+            hosts.state=state
+            self.assertEqual(rehearsal_result([player,hosts]),1)
+
+    def test_terminal_snapshot_preserves_nonpassing_reason(self):
+        with TemporaryDirectory() as root:
+            path=Path(root)/"health.json"
+            child=Child(Spec("playout",()))
+            child.state="stopped"
+            for reason,code in (("completed",0),("degraded",1),("disk_guard",1),("interrupted",130),("supervisor_error",1)):
+                publish(path,[child],0,reason=reason)
+                self.assertEqual(read(path)["result"],{"reason":reason,"exit_code":code})
+            d=json.loads(path.read_text())
+            d["result"]["exit_code"]=0
+            path.write_text(json.dumps(d))
+            self.assertIsNone(read(path))
