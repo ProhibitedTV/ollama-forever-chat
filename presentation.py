@@ -11,7 +11,7 @@ from time import monotonic,sleep
 
 SCHEMA="night-signal-presentation-v1"
 ASSETS=Path(__file__).resolve().parent/"presentation"
-PHASES=("preparing","speech","break","bumper","stopped","failed")
+PHASES=("preparing","speech","break","bumper","reserve","stopped","failed")
 
 
 def read(path, *, now=None):
@@ -26,6 +26,7 @@ def read(path, *, now=None):
                        for k in ("duration_seconds","elapsed_seconds"))
                 or d["elapsed_seconds"]>d["duration_seconds"]):return None
         if d["phase"] in ("speech","break","bumper") and (d["sequence"] is None or d["duration_seconds"]<=0):return None
+        if d["phase"]=="reserve" and (d["sequence"] is not None or d["duration_seconds"]<=0):return None
         stamp=datetime.fromisoformat(d["updated_at"])
         if stamp.tzinfo is None:return None
         age=((now or datetime.now(timezone.utc))-stamp).total_seconds()

@@ -1,6 +1,6 @@
 "use strict";
 const el=id=>document.getElementById(id);
-const messages={preparing:["Preparing the next segment","Stand by for more from the Night Signal."],break:["We'll be right back","An instrumental intermission while the hosts prepare."],bumper:["Back to the Night Signal","The next segment is about to begin."],stopped:["Rehearsal complete","The recording rehearsal has stopped."],failed:["Station standby","The recording rehearsal encountered a problem."],standby:["Stand by","Presentation signal unavailable."]};
+const messages={preparing:["Preparing the next segment","Stand by for more from the Night Signal."],break:["We'll be right back","An instrumental intermission while the hosts prepare."],reserve:["We’ll be right back","The Night Signal music reserve is playing."],bumper:["Back to the Night Signal","The next segment is about to begin."],stopped:["Rehearsal complete","The recording rehearsal has stopped."],failed:["Station standby","The recording rehearsal encountered a problem."],standby:["Stand by","Presentation signal unavailable."]};
 let busy=false,last=0;
 function render(d){
     const phase=d&&!d.stale&&(d.phase==="speech"||Object.hasOwn(messages,d.phase))?d.phase:"standby";
