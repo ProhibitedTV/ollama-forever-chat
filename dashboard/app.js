@@ -38,12 +38,23 @@ function show(data) {
   set("seconds", data.buffer_seconds.toFixed(1) + " s");
   set("committed", data.committed); set("waits", waits);
   set("health", data.health ? "Service snapshot: " + data.health.state + " · " + data.health.updated_at : "No service snapshot");
+  showCallerHealth(data);
   const history = el("history");
   history.replaceChildren(...data.history.map(turn => {
     const li = document.createElement("li");
     li.textContent = name(turn.agent) + ": " + turn.text;
     return li;
   }));
+}
+function showCallerHealth(data) {
+  const h=data.caller_health;
+  const fresh=h && !h.stale;
+  const values=fresh?[h.queue.waiting,h.queue.screened,h.queue.active,h.stats?.screened,h.stats?.rejected,h.stats?.turns,h.stats?.errors]:[];
+  ["callWaiting","callScreened","callActive","callAccepted","callRejected","callTurns","callErrors"].forEach((id,i)=>set(id,values[i]??"—"));
+  if(!data.caller_health_configured) set("callHealth","Telemetry not configured");
+  else if(!h) set("callHealth","Caller telemetry unavailable");
+  else if(h.stale) set("callHealth","Caller telemetry stale · "+h.age_seconds+" s old");
+  else set("callHealth",(h.enabled?"Calls open":"Calls closed")+" · "+h.phase.replaceAll("_"," ")+" · "+(h.worker_running?"worker running":"worker stopped")+(h.fault?" · "+h.fault.replaceAll("_"," "):""));
 }
 function schedule(id, delay=500) {
   if (id !== epoch || !running) return;

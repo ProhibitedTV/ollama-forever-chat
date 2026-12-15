@@ -65,6 +65,26 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(data["clips"][0]["topic"], "topic")
         self.assertEqual(headers["Cache-Control"], "no-store")
 
+    def test_caller_health_is_aggregate_and_authenticated(self):
+        from caller_health import Publisher
+        from call_console import Console
+        console=Console(moderator=lambda _:None,transcribe=lambda _:"",host_key="H"*32)
+        console.review.set_enabled(True)
+        console.room.submit("Private alias","Private story",adult_confirmed=True,
+            ai_notice=True,recording_consent=True,broadcast_consent=True)
+        path=self.db.parent/"caller-health.json"
+        Publisher(path,console).publish(force=True)
+        self.dashboard.caller_health=path
+        self.server.tailnet=TailnetAccess("https://anubis.example.ts.net",["owner@example.test"])
+        self.assertEqual(self.get("/api/status/0")[0],403)
+        status,_,body=self.get("/api/status/0",{"Host":"anubis.example.ts.net",
+            "Tailscale-User-Login":"owner@example.test"})
+        self.assertEqual(status,200)
+        self.assertEqual(json.loads(body)["caller_health"]["queue"]["waiting"],1)
+        self.assertNotIn(b"Private alias",body)
+        self.assertNotIn(b"Private story",body)
+        self.assertNotIn(b"H"*32,body)
+
     def test_named_manifest_speaker(self):
         manifest = self.wav.with_suffix(".clip.json")
         data = json.loads(manifest.read_text(encoding="utf-8"))

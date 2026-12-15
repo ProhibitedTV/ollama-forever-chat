@@ -12,6 +12,7 @@ from caller_audio_review import AudioReview, MAX_WAV
 from autonomous_calls import AutonomousCalls, OllamaModerator
 from caller_worker import CallWorker
 from caller_return import ReturnAudio
+from caller_health import Publisher
 
 ASSETS=Path(__file__).resolve().parent/"call_console"
 MAX_JSON=8192
@@ -178,13 +179,16 @@ class Console:
 
 class Server(HTTPServer):
     # Sequential, bounded local rehearsal service, not Internet facing.
-    def __init__(self,console,port=8766):
+    def __init__(self,console,port=8766,health=None):
         self.console=console
+        self.health=Publisher(health,console) if health else None
         super().__init__(("127.0.0.1",port),Handler)
 
     def service_actions(self):
         if self.console.worker:
             self.console.worker.check()
+        if self.health:
+            self.health.publish()
 
     def get_request(self):
         sock,addr=super().get_request()
@@ -279,6 +283,7 @@ def main():
     p.add_argument("--whisper-device",choices=("cpu","cuda"),default="cpu")
     p.add_argument("--return-queue",type=Path)
     p.add_argument("--return-session")
+    p.add_argument("--caller-health",type=Path,help="Dedicated aggregate telemetry JSON")
     a=p.parse_args()
     if (a.return_queue is None)!=(a.return_session is None) or (a.return_queue and not a.autonomous):
         p.error("Return queue/session require autonomous mode and both arguments")
@@ -292,13 +297,17 @@ def main():
                         return_queue=a.return_queue,return_session=a.return_session)
     else:
         console=Console()
-    with Server(console,a.port) as server:
+    if a.caller_health and not a.autonomous:
+        p.error("Caller health requires autonomous mode")
+    with Server(console,a.port,a.caller_health) as server:
         print(f"Private rehearsal: http://127.0.0.1:{server.server_port}",flush=True)
         print("Producer key:",console.producer_key,flush=True)
         if "NIGHT_SIGNAL_CALLER_INVITE" not in os.environ:
             print("Caller invitation:",console.invite_key,flush=True)
         if console.worker:
             console.worker.start()
+        if server.health:
+            server.health.publish(force=True)
         try:
             server.serve_forever()
         except KeyboardInterrupt:
@@ -306,6 +315,8 @@ def main():
         finally:
             if console.worker:
                 console.worker.close()
+            if server.health:
+                server.health.publish(force=True)
 
 
 if __name__=="__main__":
