@@ -1,6 +1,7 @@
 """Resumable structured Ollama chat, independent of the GUI and audio."""
 from threading import Event
 import re
+from speaker_guard import single_speaker,SpeakerViolation
 
 
 def structured_messages(session, history, max_chars=12000, research=None):
@@ -25,7 +26,8 @@ def structured_messages(session, history, max_chars=12000, research=None):
                  "Conclude this segment with a concise takeaway." if offset == program.turns_per_topic - 1 else
                  "Advance the conversation with a new point, not a repeated summary.")
         instructions = (f" Your persona: {program.hosts[slot].persona} {mode} {stage}"
-                        " Reply with spoken dialogue only: no speaker label, brackets, or stage directions.")
+                        f" Write exactly ONE contribution from {speaker}. Never write {partner}’s reply, even as an example or script. "
+                        "Stop when your own contribution ends. Reply with spoken dialogue only: no speaker labels, brackets, or stage directions.")
         seed = topic[:min(4000, max_chars)]
         if research is not None:
             import json
@@ -121,13 +123,29 @@ def run_session(store, session_id, generate, on_turn, stop=None, max_turns=None,
         model = (session.model_a, session.model_b)[session.next_turn % 2]
         research=research_topic(session) if research_topic is not None and session.program is not None else None
         text = caller_reply(session, model) if caller_reply is not None else None
+        slot=session.next_turn%2
+        hosts=tuple(h.name for h in session.program.hosts) if session.program is not None else None
+        if text is not None and hosts is not None:
+            try:text=single_speaker(text,hosts,slot)
+            except SpeakerViolation:
+                discard=getattr(caller_reply,"discard_pending",None)
+                if discard:discard()
+                text=None
         if text is None:
-            text = generate(model, structured_messages(session, history, research=research))
+            messages=structured_messages(session,history,research=research)
+            text=generate(model,messages)
+            if stop.is_set():break
+            if hosts is not None:
+                try:text=single_speaker(text,hosts,slot)
+                except SpeakerViolation:
+                    # Do not add rejected text to history or advance the speaker.
+                    retry=[dict(m) for m in messages]
+                    retry[0]["content"]+=" Previous attempt was rejected for script formatting. Return only your own unlabeled spoken contribution, then stop."
+                    text=generate(model,retry)
+                    if stop.is_set():break
+                    text=single_speaker(text,hosts,slot)
         if stop.is_set():
             break
-        if session.program is not None:
-            host = session.program.hosts[session.next_turn % 2].name
-            text = spoken_line(text, host)
         turn = store.append(session_id, session.next_turn, text)
         completed += 1
         callback=getattr(caller_reply,"committed",None)

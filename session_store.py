@@ -5,6 +5,7 @@ from pathlib import Path
 import sqlite3
 import uuid
 from programming import Program
+from speaker_guard import assert_committed
 from research import SCHEMA as RESEARCH_SCHEMA, seed, assign
 
 
@@ -114,6 +115,10 @@ class SessionStore:
             ).rowcount
             if changed != 1:
                 raise SessionConflict(f"Session {session_id} has advanced or no longer exists")
+            config=db.execute("SELECT config FROM programs WHERE session_id=?",(session_id,)).fetchone()
+            if config:
+                program=Program.from_json(config[0])
+                assert_committed(text.strip(),tuple(h.name for h in program.hosts),expected_turn%2)
             turn = Turn(expected_turn, expected_turn % 2, text.strip())
             db.execute("INSERT INTO turns VALUES (?, ?, ?, ?)",
                        (session_id, turn.number, turn.slot, turn.text))

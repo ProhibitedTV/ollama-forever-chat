@@ -19,6 +19,8 @@ from audio_spool import AudioProfile
 from qwen_voice import QwenVoice
 from station_scheduler import load_catalog
 from playout_journal import PlayoutJournal
+from programming import Program
+from speaker_guard import assert_committed,SpeakerViolation
 import station_supervisor
 
 SCHEMA="night-signal-local-v1"
@@ -71,6 +73,13 @@ def plan(d,*,environ=None):
     cursor=existing_session(db,session)
     with closing(sqlite3.connect(db.as_uri()+"?mode=ro",uri=True,timeout=2)) as c:
         programmed=c.execute("SELECT s.model_a,p.config FROM sessions s LEFT JOIN programs p ON p.session_id=s.id WHERE s.id=?",(session,)).fetchone()
+        if programmed[1] is not None:
+            program=Program.from_json(programmed[1])
+            hosts=tuple(h.name for h in program.hosts)
+            for number,slot,line in c.execute("SELECT number,slot,text FROM turns WHERE session_id=? ORDER BY number",(session,)):
+                try:assert_committed(line,hosts,slot)
+                except SpeakerViolation as exc:
+                    raise ValueError(f"Existing dialogue fails speaker validation at turn {number}; use a fresh session/workspace for rehearsal") from exc
     model=string(d["tts_model"],"tts_model")
     model_path=absolute(model,"tts_model")
     if not model_path.is_dir():raise ValueError("Local TTS model directory required")

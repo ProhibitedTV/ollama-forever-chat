@@ -5,6 +5,7 @@ import re
 from urllib.request import Request, build_opener, ProxyHandler, HTTPRedirectHandler
 
 from autonomous_calls import TOPICS, clean, checked
+from speaker_guard import single_speaker
 
 
 class NoRedirect(HTTPRedirectHandler):
@@ -65,6 +66,7 @@ class LocalReply:
                 "Say that this is a listener report, not verified evidence. "
                 "Respond warmly, with one grounded observation and one benign follow-up question. "
                 "Do not invent facts, identify people, repeat contact details or provide harmful advice. "
+                "Write only your own response, never another host’s reply. "
                 "Use at most 65 words of spoken dialogue, no labels or stage directions.")
         payload={"model":model,"stream":False,"options":{"temperature":.5,"num_predict":120},
                  "messages":[{"role":"system","content":system},
@@ -104,10 +106,12 @@ class CallerBridge:
             claimed=turn["id"]
             summary=clean(turn["summary"],360)
             host=session.program.hosts[number%2].name
-            text=clean(self.reply(model,host,summary,turn["topic"]),600)
+            hosts=tuple(h.name for h in session.program.hosts)
+            text=clean(single_speaker(self.reply(model,host,summary,turn["topic"]),hosts,number%2),600)
             if self.voicemail:
                 # Clearly attribute a screened paraphrase, never simulate the original caller voice.
                 text=clean("From our listener mailbox: "+summary+" "+text,1000)
+            text=single_speaker(text,hosts,number%2)
             if len(text.split())>(130 if self.voicemail else 80) or checked(self.moderator,text,1000 if self.voicemail else 600) is None:
                 self.stats["skipped"]+=1
                 self.reject(claimed)
@@ -123,6 +127,10 @@ class CallerBridge:
             if claimed is not None:
                 self.reject(claimed)
             return None
+
+    def discard_pending(self):
+        pending,self.pending=self.pending,None
+        if pending:self.reject(pending[0])
 
     def reject(self,utterance):
         notify=getattr(self.source,"rejected",None)
