@@ -113,6 +113,15 @@ Native acceptance remains required: run a finite rehearsal, interrupt during gen
 
 ## Host personalities and scheduled topics
 
+*The Night Signal* preset pairs **Elias Vale**, an unhurried, curious host,
+with **Grant Mercer**, a skeptical radio technician. Its sample topic is
+explicitly fictional. Use `--program examples/night-signal.json` to start a
+new session. For Qwen CustomVoice, pair Elias with Ryan and Grant with Aiden.
+
+New named-host clips carry a display speaker in their manifest and WebVTT
+captions. Stable A/B IDs still drive ordering and caching. Legacy clips
+without a display name retain their existing labels.
+
 Create a show with a JSON configuration, for example `examples/technology-roundtable.json`:
 
 ```sh

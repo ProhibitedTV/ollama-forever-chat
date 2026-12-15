@@ -10,7 +10,7 @@ class QwenVoice:
 
     @property
     def identity(self):
-        return f"qwen-customvoice-v1:{self.model_id}:{self.device}:{self.language}"
+        return f"qwen-customvoice-v2:{self.model_id}:{self.device}:{self.language}"
 
     def __call__(self, text, voice, output):
         import torch
@@ -20,6 +20,10 @@ class QwenVoice:
 
         if self.model is None:
             dtype = torch.float32 if self.device == "cpu" else torch.float16
+            if self.device.startswith("cuda"):
+                with torch.cuda.device(self.device):
+                    if torch.cuda.is_bf16_supported():
+                        dtype = torch.bfloat16
             self.model = Qwen3TTSModel.from_pretrained(
                 self.model_id, device_map=self.device, dtype=dtype,
                 attn_implementation="sdpa", local_files_only=True,

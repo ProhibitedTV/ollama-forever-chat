@@ -1,5 +1,6 @@
 """Resumable structured Ollama chat, independent of the GUI and audio."""
 from threading import Event
+import re
 
 
 def structured_messages(session, history, max_chars=12000):
@@ -22,7 +23,8 @@ def structured_messages(session, history, max_chars=12000):
         stage = ("Open this segment with a fresh angle." if offset == 0 else
                  "Conclude this segment with a concise takeaway." if offset == program.turns_per_topic - 1 else
                  "Advance the conversation with a new point, not a repeated summary.")
-        instructions = f" Your persona: {program.hosts[slot].persona}. {mode} {stage}"
+        instructions = (f" Your persona: {program.hosts[slot].persona} {mode} {stage}"
+                        " Reply with spoken dialogue only: no speaker label, brackets, or stage directions.")
         seed = topic[:min(4000, max_chars)]
         # Topic changes are based only on the committed cursor, not wall time.
         history = [turn for turn in history if turn.number // program.turns_per_topic == segment]
@@ -51,6 +53,17 @@ def structured_messages(session, history, max_chars=12000):
     return messages
 
 
+def spoken_line(text, host):
+    """Remove a leading own-name or placeholder label, not words inside dialogue."""
+    labels = (host, host.split()[0], "Host A", "Host B", "Agent A", "Agent B")
+    alternatives = "|".join(re.escape(label) for label in labels)
+    clean = re.sub(rf"^\s*(?:\*\*)?(?:{alternatives})(?:\*\*)?\s*:\s*(?:\*\*)?\s*",
+                   "", text, flags=re.IGNORECASE).strip()
+    if not clean:
+        raise ValueError("Empty spoken reply")
+    return clean
+
+
 def run_session(store, session_id, generate, on_turn, stop=None, max_turns=None):
     """Commit each completed reply before notifying the caller.
 
@@ -67,6 +80,9 @@ def run_session(store, session_id, generate, on_turn, stop=None, max_turns=None)
         text = generate(model, structured_messages(session, history))
         if stop.is_set():
             break
+        if session.program is not None:
+            host = session.program.hosts[session.next_turn % 2].name
+            text = spoken_line(text, host)
         turn = store.append(session_id, session.next_turn, text)
         completed += 1
         on_turn(turn)

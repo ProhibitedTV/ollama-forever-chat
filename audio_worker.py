@@ -85,6 +85,8 @@ def follow(store, session_id, spool, synthesize, emit, *, max_turns=None,
                 "caption_end_seconds": (metadata["frames"] - GAP_FRAMES) / SAMPLE_RATE,
                 **metadata,
             }
+            if session.program is not None:
+                payload["speaker"] = session.program.hosts[turn.slot].name
             publish_manifest(path.with_suffix(".clip.json"), payload)
             cursor += 1
             completed += 1
