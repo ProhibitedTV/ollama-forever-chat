@@ -160,3 +160,28 @@ class ResearchTests(unittest.TestCase):
         self.assertEqual(refresh(self.store,self.session,lambda b:True,
             fetch_feed=lambda u:raw if u!=MUFON_INDEX else b"<html/>",now=now),1)
         with self.store.connect() as db:self.assertEqual(live_pending(db,self.session),1)
+
+
+    def test_public_paranormal_indexes_and_bounded_archive_cursor(self):
+        from research_producer import parse_public_index,archive_page,COAST_INDEX,COAST_SOURCE,FORTEAN_INDEX,FORTEAN_SOURCE
+        coast=b'<a href="/article/mystery-creature/">Mystery creature spotted near woodland</a><a href="/article/ghost-video/">Ghost caught on camera?</a>'
+        fortean=b'<a href="/news/2024/11/11/winged-figure">Witness reports winged humanoid creature</a><a href="/news?offset=1718393028549">Older</a><a href="https://evil.test/news/2024/1/1/ghost">Ghost story</a>'
+        now=datetime(2026,12,15,tzinfo=timezone.utc)
+        briefs,next_page=parse_public_index(fortean,FORTEAN_SOURCE,FORTEAN_INDEX,now=now)
+        self.assertEqual(len(briefs),1)
+        self.assertEqual(briefs[0].category,"Cryptids")
+        self.assertEqual(briefs[0].published,"2024-11-11")
+        self.assertTrue(archive_page(next_page))
+        self.assertFalse(archive_page("https://www.singularfortean.com/news?offset=1&other=x"))
+        older=b'<a href="/news/2023/1/1/ghost">Witness reports a ghost in an old house</a><a href="/news?offset=1600000000000">Older</a>'
+        def fetch(u):
+            if u==COAST_INDEX:return coast
+            if u==FORTEAN_INDEX:return fortean
+            if u==next_page:return older
+            return b"<rss><channel/></rss>"
+        self.assertEqual(refresh(self.store,self.session,lambda b:True,fetch_feed=fetch,now=now),3)
+        with self.store.connect() as db:
+            self.assertEqual(db.execute("SELECT next_page FROM research_discovery WHERE session_id=?",(self.session,)).fetchone()[0],next_page)
+        self.assertEqual(refresh(self.store,self.session,lambda b:True,fetch_feed=fetch,now=now),1)
+        with self.store.connect() as db:
+            self.assertIn("1600000000000",db.execute("SELECT next_page FROM research_discovery WHERE session_id=?",(self.session,)).fetchone()[0])

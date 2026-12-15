@@ -12,7 +12,7 @@ from urllib.parse import urlsplit,urlunsplit
 from autonomous_calls import clean
 
 HOSTS={"science.nasa.gov","www.nasa.gov","www.jpl.nasa.gov","cneos.jpl.nasa.gov",
-       "www.archives.gov","www.usgs.gov","guides.loc.gov","www.loc.gov","mufon.com","www.coasttocoastam.com","www.cia.gov","blogs.loc.gov"}
+       "www.archives.gov","www.usgs.gov","guides.loc.gov","www.loc.gov","mufon.com","www.coasttocoastam.com","www.cia.gov","blogs.loc.gov","www.singularfortean.com"}
 MAX_BRIEFS=10000
 MAX_LIVE_PENDING=24
 MYSTERY_CATEGORIES=("Reported case","Time anomalies","Cryptids","Hauntings and EVP","Mysterious places","Consciousness","Psychic phenomena","Secret projects","Ancient mysteries","Strange signals")
@@ -21,6 +21,9 @@ CREATE TABLE IF NOT EXISTS research_briefs(
     session_id TEXT NOT NULL REFERENCES sessions(id), id TEXT NOT NULL,
     title_key TEXT NOT NULL, payload TEXT NOT NULL,
     PRIMARY KEY(session_id,id), UNIQUE(session_id,title_key));
+CREATE TABLE IF NOT EXISTS research_discovery(
+    session_id TEXT NOT NULL REFERENCES sessions(id), source TEXT NOT NULL,
+    next_page TEXT NOT NULL, PRIMARY KEY(session_id,source));
 CREATE TABLE IF NOT EXISTS research_segments(
     session_id TEXT NOT NULL REFERENCES sessions(id), segment INTEGER NOT NULL,
     brief_id TEXT, topic TEXT NOT NULL,
