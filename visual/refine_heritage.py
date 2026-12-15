@@ -175,20 +175,22 @@ def apply(scene):
         for z in (.29,.59):
             ns.box("Cabinet drawer front",(x,1.412,z),(.55,.025,.25),walnut,.008)
             ns.rod("Cabinet drawer pull",(x-.09,1.383,z),(x+.09,1.383,z),.009,brass)
-    receiver(-3.32,1.74,1.045,black,steel,walnut,cream,muted,green,amber)
+    # Cabinet top is .9075 m; receiver feet extend .1355 m below center.
+    receiver(-3.32,1.74,1.043,black,steel,walnut,cream,muted,green,amber)
 
     # A compact real-world-style reference archive, not fabricated news or classified records.
     for i,label in enumerate(("FIELD LOG","HF LOG","EVP NOTES")):
         x=3.065+i*.09
         h=.20+rng.uniform(0,.10)
-        ns.box("Heritage archive volume",(x,1.76,.91+h/2),(.089,.25,h),felt if i%2 else black,.007)
+        ns.box("Heritage archive volume",(x,1.76,.9075+h/2),(.089,.25,h),felt if i%2 else black,.007)
         ns.box("Archive spine label",(x,1.631,.98),(.072,.006,.054),paper,.003)
         ns.text("Archive spine lettering",label,(x,1.626,.98),.012,muted)
-    ns.box("QSL card index box",(3.30,1.96,1.07),(.32,.21,.13),steel,.009)
-    ns.text("QSL index label","QSL / RECEPTION",(3.30,1.849,1.07),.025,paper)
+    # Sit on the cabinet top, behind the books and clock base, with 5 mm clearance.
+    ns.box("QSL card index box",(3.32,1.995,.9725),(.32,.21,.13),steel,.009)
+    ns.text("QSL index label","QSL / RECEPTION",(3.32,1.884,.9725),.025,paper)
     # Clock sits directly on a low foot on the right-hand cabinet top.
     ns.box("Clock display base",(3.48,1.72,.925),(.30,.22,.035),walnut,.009)
-    clock(3.48,1.72,1.085,walnut,paper,muted,brass)
+    clock(3.48,1.72,1.0905,walnut,paper,muted,brass)
 
     # Analog tuning log, paper stack at the desk edge; avoid hosts' hands.
     for i in range(4):

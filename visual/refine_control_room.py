@@ -108,6 +108,7 @@ def preflight(scene):
 
 
 def apply(scene, *, glass=False):
+    bpy.context.view_layer.update()
     wall,arch,groups=preflight(scene)
     before=snapshot(scene)
     count_before=len(scene.objects)

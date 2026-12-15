@@ -204,7 +204,9 @@ def apply(scene, photos):
         origin=Vector((x,y,z))
         rotation=Matrix.Rotation(math.radians(angle),4,"Y")
         trans=Matrix.Translation(origin)@rotation@Matrix.Translation(-origin)
-        for o in set(ns.COL.objects)-before:
+        # New font/curve objects may not yet have evaluated world transforms.
+        bpy.context.view_layer.update()
+        for o in sorted(set(ns.COL.objects)-before,key=lambda obj:obj.name):
             o.matrix_world=trans@o.matrix_world
         pins[key]=tuple(trans@Vector(p))
     def photo(key,x,z,w,h,caption):

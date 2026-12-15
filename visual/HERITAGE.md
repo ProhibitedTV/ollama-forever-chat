@@ -11,3 +11,5 @@ This pass adds layered fabric absorbers and suspended ceiling clouds, a woven mi
 Review all four camera angles, particularly silhouette/clearance at desk edges and whether the cabinets and wall absorbers occupy believable space. Inspect fabric at full resolution for aliasing or moire; reduce shader frequency or bump if required. Compare actual seated host skin, hair and clothing against the darker set. Evaluate Eevee performance under the full local audio/model load. Do not substitute new set stills for real animation evidence.
 
 Native Blender execution and render evidence are required before acceptance. These procedural props are authored starting points, not photogrammetry assets. Preserve the original scene; no public broadcast.
+
+Contact correction: cabinet top is 0.9075 m; receiver feet, archive books and QSL box now meet it. The QSL box sits behind the book and clock footprints rather than hovering above them. The clock rim sits on its display base. Native visual review is still needed.

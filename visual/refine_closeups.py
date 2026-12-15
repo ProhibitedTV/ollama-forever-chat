@@ -49,7 +49,7 @@ def cup(name, center, material):
     mesh.update()
     o=ns.place(bpy.data.objects.new(name,mesh),name,material)
     for p in mesh.polygons:
-        p.use_smooth=True
+        p.use_smooth=len(p.vertices)==4
     return o
 
 
