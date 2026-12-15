@@ -36,6 +36,10 @@ def structured_messages(session, history, max_chars=12000, research=None):
                     'Paraphrase rather than quote, identify the source naturally, distinguish fact from speculation, do not invent case details, '
                     'do not claim personal experience or treat unexplained as proof. Do not read URLs aloud. '
                     'Keep each turn to 20–50 spoken words. The research data appears in the user message.')
+                if brief.report_source:
+                    instructions += (" This is a public editorial lead from a civilian UFO organization, not an independently verified case. "
+                        "Attribute claims to MUFON, do not assert extraordinary conclusions, do not name private witnesses, "
+                        "and do not invent specifics absent from the brief. If evidence is limited to a headline, say so.")
                 evidence=json.dumps({"source":brief.source,"published":brief.published,"evidence":brief.evidence},ensure_ascii=True)
         # Topic changes are based only on the committed cursor, not wall time.
         history = [turn for turn in history if turn.number // program.turns_per_topic == segment]

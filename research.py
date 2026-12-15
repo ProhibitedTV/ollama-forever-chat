@@ -11,7 +11,7 @@ from urllib.parse import urlsplit,urlunsplit
 from autonomous_calls import clean
 
 HOSTS={"science.nasa.gov","www.nasa.gov","www.jpl.nasa.gov","cneos.jpl.nasa.gov",
-       "www.archives.gov","www.usgs.gov","guides.loc.gov","www.loc.gov"}
+       "www.archives.gov","www.usgs.gov","guides.loc.gov","www.loc.gov","mufon.com"}
 MAX_BRIEFS=10000
 SCHEMA="""
 CREATE TABLE IF NOT EXISTS research_briefs(
@@ -49,6 +49,8 @@ class Brief:
     @property
     def id(self):return sha256(self.url.encode()).hexdigest()
     @property
+    def report_source(self):return urlsplit(self.url).hostname=="mufon.com"
+    @property
     def title_key(self):
         return re.sub(r"[\W_]+"," ",self.title.casefold()).strip()
     def encode(self):return json.dumps(asdict(self),sort_keys=True,ensure_ascii=True)
@@ -72,6 +74,10 @@ STARTERS=(
           "The National Archives catalog includes moving images and sound records related to UFO and UAP investigations, including Project Blue Book material. Discuss provenance, limitations of film evidence and the difference between preserved records and confirmed explanations.","Archive"),
     Brief("Signals from extreme neutron stars","NASA Science","https://science.nasa.gov/missions/ixpe/nasas-ixpe-may-have-proven-90-year-old-theory/",
           "Magnetars are neutron stars with exceptionally strong magnetic fields. NASA's IXPE coverage discusses research involving a magnetar that emits radio and X-ray light. Explore why an unusual radio signal needs a physical explanation rather than an assumption about its origin.","Radio astronomy"),
+    Brief("The strange spiral that turned out to be a rocket","MUFON public editorial","https://mufon.com/2022/02/12/the-falcon-9-mystery-of-january-31st-2022/",
+          "MUFON's February 2022 public article describes a cluster of January sky-vortex reports that investigators attributed to Falcon 9 upper-stage fuel release. The article also describes other observations near the launch whose explanation was less certain at publication. Discuss why timing, perspective and launch records matter; do not claim the remaining observations are still unresolved today.","Reported case","2022-02-12"),
+    Brief("The Alaska jellyfish case: what would photo analysis need?","MUFON public editorial","https://mufon.com/2026/11/22/mufon-presents-the-mufon-alaska-jellyfish-case-a-panel-discussion-with-our-photo-analysis-team/",
+          "MUFON announced a photo-analysis panel about its Alaska jellyfish case in November 2026. The public announcement does not establish the object's identity or provide a verified explanation. Explore which original images, optics and environmental information would be needed. Do not invent the object's appearance or the panel's conclusions.","Reported case","2026-11-22"),
 )
 
 

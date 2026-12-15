@@ -5,7 +5,7 @@ import unittest
 
 from programming import Program,Host
 from research import STARTERS,Brief,enqueue,assigned_topic
-from research_producer import parse,refresh
+from research_producer import parse,refresh,parse_mufon,MUFON_INDEX
 from session_store import SessionStore
 from durable_chat import run_session
 
@@ -72,3 +72,29 @@ class ResearchTests(unittest.TestCase):
         current,_=self.store.snapshot(self.session)
         self.store.research_topic(current)
         self.assertEqual(Dashboard(self.store.path,q,self.session).snapshot(0)["topic"],STARTERS[0].title)
+
+
+    def test_public_mufon_index_only_dated_heading_links(self):
+        raw=b"""<html><h3><a href="/2026/12/10/strange-lights-case/">Strange lights case: photo analysis</a></h3>
+        <h3><a href="/2026/12/10/political-case/">UFO case in Congress</a></h3>
+        <h3><a href="https://report.andrus.ai/2026/12/10/report/">UFO case</a></h3>
+        <h3><a href="/2020/12/10/old-case/">Old UFO case</a></h3>
+        <a href="/2026/12/10/private-case/">Private UFO sighting</a></html>"""
+        now=datetime(2026,12,15,tzinfo=timezone.utc)
+        briefs=list(parse_mufon(raw,now=now))
+        self.assertEqual(len(briefs),1)
+        self.assertTrue(briefs[0].report_source)
+        self.assertIn("Only the headline",briefs[0].evidence)
+        self.assertEqual(briefs[0].url,"https://mufon.com/2026/12/10/strange-lights-case")
+        self.assertEqual(refresh(self.store,self.session,lambda b:True,
+            fetch_feed=lambda u:raw if u==MUFON_INDEX else b"<rss><channel/></rss>",now=now),1)
+        self.assertEqual(refresh(self.store,self.session,lambda b:True,
+            fetch_feed=lambda u:raw if u==MUFON_INDEX else b"<rss><channel/></rss>",now=now),0)
+
+    def test_curated_mufon_briefs_are_attributed(self):
+        from durable_chat import structured_messages
+        current,_=self.store.snapshot(self.session)
+        brief=next(b for b in STARTERS if b.report_source)
+        messages=structured_messages(current,[],research=(brief.title,brief))
+        self.assertIn("not an independently verified case",messages[0]["content"])
+        self.assertIn("MUFON public editorial",messages[1]["content"])
