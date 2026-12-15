@@ -39,6 +39,7 @@ function show(data) {
   set("committed", data.committed); set("waits", waits);
   set("health", data.health ? "Service snapshot: " + data.health.state + " · " + data.health.updated_at : "No service snapshot");
   showCallerHealth(data);
+  showStationHealth(data);
   const history = el("history");
   history.replaceChildren(...data.history.map(turn => {
     const li = document.createElement("li");
@@ -55,6 +56,25 @@ function showCallerHealth(data) {
   else if(!h) set("callHealth","Caller telemetry unavailable");
   else if(h.stale) set("callHealth","Caller telemetry stale · "+h.age_seconds+" s old");
   else set("callHealth",(h.enabled?"Calls open":"Calls closed")+" · "+h.phase.replaceAll("_"," ")+" · "+(h.worker_running?"worker running":"worker stopped")+(h.fault?" · "+h.fault.replaceAll("_"," "):""));
+}
+function showStationHealth(data) {
+  const h=data.station_health;
+  const fresh=h&&!h.stale;
+  set("stationHealth",!data.station_health_configured?"Telemetry not configured":!h?"Telemetry unavailable":h.stale?"Telemetry stale · "+h.age_seconds+" s old":"Sample age "+h.age_seconds+" s");
+  const gpu=fresh&&h.gpu.state==="ok"?h.gpu.value:[];
+  el("gpuList").replaceChildren(...gpu.map(g=>{
+    const li=document.createElement("li");
+    li.textContent="GPU "+g.index+" · "+g.temperature_c+" °C · "+g.utilization_pct+"% utilization · "+g.memory_used_mib+" / "+g.memory_total_mib+" MiB VRAM";
+    return li;
+  }));
+  set("gpuStatus",gpu.length?"NVIDIA metrics":fresh?h.gpu.state.replaceAll("_"," "):"—");
+  const o=fresh&&h.obs.state==="ok"?h.obs.value:null;
+  set("obsStatus",o?(o.reconnecting?"Reconnecting":o.streaming?"Main stream active":"Main stream inactive")+" · "+(o.recording?"Recording":"Not recording"):fresh?h.obs.state.replaceAll("_"," "):"—");
+  set("obsFps",o?o.fps.toFixed(1):"—");
+  set("obsSkipped",o?o.stream_skipped+" / "+o.stream_frames:"—");
+  set("obsRender",o?o.render_skipped:"—");
+  set("obsOutput",o?o.output_skipped:"—");
+  set("obsUptime",o?Math.floor(o.stream_duration_ms/60000)+" min":"—");
 }
 function schedule(id, delay=500) {
   if (id !== epoch || !running) return;

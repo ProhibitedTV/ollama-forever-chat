@@ -13,6 +13,7 @@ from audio_mastering import SAMPLE_RATE, GAP_FRAMES
 from record_show import read_clip, copy_pcm
 from session_store import SessionStore
 from caller_health import read as read_caller_health
+from station_health import read as read_station_health
 
 ASSETS = Path(__file__).resolve().parent / "dashboard"
 MAX_BUFFER = 20
@@ -20,12 +21,13 @@ MAX_TURN = 10**12 - 1
 
 
 class Dashboard:
-    def __init__(self, db, queue, session, health=None, caller_health=None):
+    def __init__(self, db, queue, session, health=None, caller_health=None, station_health=None):
         self.db = Path(db).expanduser().resolve()
         self.queue = Path(queue).expanduser().resolve()
         self.session = session
         self.health = Path(health).expanduser() if health else None
         self.caller_health = Path(caller_health).expanduser() if caller_health else None
+        self.station_health = Path(station_health).expanduser() if station_health else None
         if not self.queue.is_dir():
             raise ValueError("Queue directory must exist")
         self.snapshot(0)
@@ -70,6 +72,8 @@ class Dashboard:
                 "buffer_capped": len(clips) == MAX_BUFFER,
                 "caller_health": read_caller_health(self.caller_health) if self.caller_health else None,
                 "caller_health_configured": self.caller_health is not None,
+                "station_health": read_station_health(self.station_health) if self.station_health else None,
+                "station_health_configured": self.station_health is not None,
                 "history": [{"turn": n, "agent": "AB"[s], "text": t[:4000]}
                             for n, s, t in reversed(history)], "health": health}
 
@@ -201,6 +205,7 @@ def main(argv=None):
     p.add_argument("--session", required=True)
     p.add_argument("--health", type=Path)
     p.add_argument("--caller-health", type=Path, help="Aggregate caller telemetry JSON")
+    p.add_argument("--station-health",type=Path,help="Read-only hardware/OBS telemetry JSON")
     p.add_argument("--port", type=int, default=8765)
     p.add_argument("--tailscale-origin", help="Exact HTTPS .ts.net origin")
     p.add_argument("--tailscale-login", action="append", help="Allowed Serve user login; repeat for additional users")
@@ -211,7 +216,7 @@ def main(argv=None):
         tailnet = TailnetAccess(args.tailscale_origin,args.tailscale_login) if args.tailscale_origin else None
     except ValueError as exc:
         p.error(str(exc))
-    with Server(Dashboard(args.db, args.queue, args.session, args.health, args.caller_health), args.port, tailnet) as server:
+    with Server(Dashboard(args.db, args.queue, args.session, args.health, args.caller_health, args.station_health), args.port, tailnet) as server:
         print(f"Dashboard backend: 127.0.0.1:{server.server_port}", flush=True)
         if tailnet:
             print(f"Private Serve origin expected: {tailnet.origin}", flush=True)
