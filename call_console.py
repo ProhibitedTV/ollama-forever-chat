@@ -170,6 +170,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("X-Content-Type-Options","nosniff")
         self.send_header("X-Frame-Options","DENY")
         self.send_header("Referrer-Policy","no-referrer")
+        self.send_header("Permissions-Policy","microphone=(self), camera=(), geolocation=()")
         self.send_header("Cross-Origin-Resource-Policy","same-origin")
         self.send_header("Content-Security-Policy",
             "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; media-src blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
@@ -189,6 +190,9 @@ class Handler(BaseHTTPRequestHandler):
             return
         files={"/":("index.html","text/html; charset=utf-8"),
                "/app.js":("app.js","application/javascript; charset=utf-8"),
+               "/pcm.js":("pcm.js","application/javascript; charset=utf-8"),
+               "/mic.js":("mic.js","application/javascript; charset=utf-8"),
+               "/capture-worklet.js":("capture-worklet.js","application/javascript; charset=utf-8"),
                "/style.css":("style.css","text/css; charset=utf-8")}
         if self.path not in files:
             self.reply(404,{"error":"Not found"})

@@ -1,6 +1,7 @@
 "use strict";
 const el=id=>document.getElementById(id);
 let callerToken="", clip=null, reviewed=null, blobUrl=null, audioGeneration=0;
+let micBlob=null,micUrl=null,callerActive=false,statusBusy=false,modeAutonomous=false;
 const producer=()=>el("producer").value;
 async function api(path,key,data={},raw=false) {
     const response=await fetch("/api/"+path,{method:"POST",headers:{
@@ -25,8 +26,17 @@ function play(blob){
     clearPlayer(); blobUrl=URL.createObjectURL(blob); el("player").src=blobUrl;
 }
 async function status(){
-    const s=await api("caller/status",callerToken);
-    el("callerMessage").textContent=s.state+(s.review_pending?" — awaiting audio review":"");
+    if(!callerToken||statusBusy)return;
+    statusBusy=true;const key=callerToken;
+    try{
+        const s=await api("caller/status",key);
+        if(key!==callerToken)return;
+        callerActive=s.state==="active";
+        if(!callerActive){mic.cancel();clearMic();}
+        el("callerMessage").textContent=s.state+(s.review_pending?" — awaiting audio review":"");
+        el("startMic").disabled=!callerActive||s.review_pending||!!mic.current||!!micBlob;
+    }catch(e){if(key===callerToken){callerActive=false;mic.cancel();clearMic();el("startMic").disabled=true;el("callerMessage").textContent=e.message;}throw e;}
+    finally{statusBusy=false;}
 }
 async function refresh(){
     const s=await api("producer/status",producer());
@@ -62,7 +72,8 @@ action("sendAudio","callerMessage",async()=>{
     await api("caller/audio",callerToken,file,true);await status();
 });
 action("hangup","callerMessage",async()=>{
-    try{await api("caller/hangup",callerToken);}finally{callerToken="";el("callerMessage").textContent="Call closed";el("wav").value="";}
+    const key=callerToken;callerToken="";callerActive=false;mic.cancel();clearMic();el("startMic").disabled=true;
+    try{await api("caller/hangup",key);}finally{el("callerMessage").textContent="Call closed";el("wav").value="";}
 });
 for(const [id,command,data] of [["open","enable",{enabled:true}],["close","enable",{enabled:false}],["accept","accept",{}],["dump","dump",{}]]){
     action(id,"producerMessage",async()=>{await api("producer/"+command,producer(),data);await refresh();});
@@ -87,4 +98,35 @@ action("take","producerMessage",async()=>{
     const blob=await api("producer/take",producer(),selection());await refresh();play(blob);
 });
 
-api("mode","").then(mode=>{if(mode.autonomous){el("producerDesk").hidden=true;el("callerMessage").textContent="Autonomous screening enabled. Join and refresh your status.";}}).catch(()=>{});
+function clearMic(){
+    micBlob=null;el("micPreview").pause();el("micPreview").removeAttribute("src");el("micPreview").load();
+    if(micUrl)URL.revokeObjectURL(micUrl);micUrl=null;
+    el("submitMic").disabled=true;el("stopMic").disabled=true;el("cancelMic").disabled=true;
+}
+const mic=new CallerMic(blob=>{
+    if(!callerActive)return;
+    clearMic();micBlob=blob;micUrl=URL.createObjectURL(blob);el("micPreview").src=micUrl;
+    el("submitMic").disabled=false;el("cancelMic").disabled=false;
+},message=>{
+    el("micStatus").textContent=message;
+    el("stopMic").disabled=!mic.current;el("cancelMic").disabled=!mic.current&&!micBlob;
+    el("startMic").disabled=!callerActive||!!mic.current||!!micBlob;
+});
+el("startMic").addEventListener("click",async()=>{
+    if(!callerActive||!callerToken||mic.current||micBlob)return;
+    el("startMic").disabled=true;el("stopMic").disabled=false;el("cancelMic").disabled=false;
+    el("micStatus").textContent="Requesting microphone permission";
+    try{await mic.start();}catch(e){el("micStatus").textContent=e.message;clearMic();el("startMic").disabled=!callerActive;}
+});
+el("stopMic").addEventListener("click",()=>mic.stop());
+el("cancelMic").addEventListener("click",()=>{mic.cancel();clearMic();el("micStatus").textContent="Recording discarded";el("startMic").disabled=!callerActive;});
+el("submitMic").addEventListener("click",async()=>{
+    if(!callerActive||!callerToken||!micBlob)return;
+    const blob=micBlob,key=callerToken;el("submitMic").disabled=true;
+    try{await api("caller/audio",key,blob,true);if(key===callerToken){clearMic();el("micStatus").textContent="Utterance submitted";await status();}}
+    catch(e){if(key===callerToken){el("micStatus").textContent=e.message;el("submitMic").disabled=!micBlob||!callerActive;}}
+});
+window.addEventListener("pagehide",()=>{mic.cancel();clearMic();});
+document.addEventListener("visibilitychange",()=>{if(document.hidden&&mic.current){mic.cancel();clearMic();el("micStatus").textContent="Recording canceled when page became hidden";}});
+setInterval(()=>{if(callerToken)status().catch(()=>{});},1500);
+api("mode","").then(mode=>{modeAutonomous=mode.autonomous;if(mode.autonomous){el("producerDesk").hidden=true;el("callerMessage").textContent="Autonomous screening enabled. Join and wait for admission.";}}).catch(()=>{});
