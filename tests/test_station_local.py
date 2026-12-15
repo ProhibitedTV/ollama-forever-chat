@@ -91,3 +91,18 @@ class LocalStationTests(unittest.TestCase):
         for value in ("auto","--device","cuda:foo"):
             with self.subTest(value=value),self.assertRaises(ValueError):
                 plan(dict(self.d,tts_device=value))
+
+
+    def test_runtime_storage_policy(self):
+        from station_supervisor import disk_safe
+        from types import SimpleNamespace
+        result=plan(dict(self.d,keep_event_audio=32))
+        player=next(s for s in result["manifest"]["services"] if s["role"]=="playout")
+        self.assertEqual(player["args"][-2:],["--keep-event-audio","32"])
+        self.assertEqual(result["minimum_free_gib"],10)
+        self.assertIn(self.root,result["disk_paths"])
+        with self.assertRaises(ValueError):plan(dict(self.d,keep_event_audio=0))
+        with patch("station_supervisor.shutil.disk_usage",return_value=SimpleNamespace(free=1)):
+            self.assertFalse(disk_safe([self.root],10))
+        with patch("station_supervisor.shutil.disk_usage",side_effect=OSError):
+            self.assertFalse(disk_safe([self.root],10))

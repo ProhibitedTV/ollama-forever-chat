@@ -19,6 +19,7 @@ import wave
 
 from continuous_rehearsal import rms_db
 from playout_journal import PlayoutJournal
+from playout_retention import catch_up,retire
 from playout_record import RATE, digest, encode, exclusive, inspect, pin_output, record_event
 from station_scheduler import load_catalog
 
@@ -122,7 +123,7 @@ class Prepared:
 
 class Producer:
     """One outstanding event; a device acknowledgement gates journal advancement."""
-    def __init__(self,journal,output,ffmpeg):
+    def __init__(self,journal,output,ffmpeg,keep_event_audio=None):
         self.journal,self.output,self.ffmpeg=journal,Path(output).resolve(),ffmpeg
         self.stop=Event()
         self.ready=Queue(maxsize=1)
@@ -130,6 +131,8 @@ class Producer:
         self.finished=Event()
         self.error=None
         self.retries=0
+        self.keep_event_audio=keep_event_audio
+        self.retired_audio=0
         self.state="starting"
         self.thread=Thread(target=self.run,daemon=True)
 
@@ -151,6 +154,8 @@ class Producer:
     def run(self):
         try:
             consecutive=0
+            if self.keep_event_audio is not None:
+                self.retired_audio+=catch_up(self.journal,self.output,self.keep_event_audio)
             while not self.stop.is_set():
                 self.state="preparing"
                 try:
@@ -172,6 +177,8 @@ class Producer:
                 # might already have been committed. Fail closed and retain reserve.
                 self.state="acknowledging"
                 self.journal.acknowledge(item.event)
+                if self.keep_event_audio is not None:
+                    self.retired_audio+=retire(self.journal,self.output,item.event.sequence-self.keep_event_audio)
         except Exception as exc:
             self.error=type(exc).__name__
             self.failed.set()
@@ -338,9 +345,11 @@ def run_output(pump,open_stream,target_frames,device_error,*,wait=sleep,clock=mo
             pump.reconnect_wait_seconds+=max(0,clock()-started)
 
 
-def rehearse(journal,output,*,device,device_name,seconds,ffmpeg="ffmpeg",reference_path=None,presentation_path=None,health_path=None):
+def rehearse(journal,output,*,device,device_name,seconds,ffmpeg="ffmpeg",reference_path=None,presentation_path=None,health_path=None,keep_event_audio=None):
     if type(seconds) is not int or not 10<=seconds<=3600:
         raise ValueError("Private rehearsal must be 10–3600 seconds")
+    if keep_event_audio is not None and (type(keep_event_audio) is not int or not 1<=keep_event_audio<=10000 or reference_path is not None):
+        raise ValueError("Retention requires 1–10000 events and cannot be combined with reference capture")
     import sounddevice as sd
     def open_stream():
         info=sd.query_devices(device,"output")
@@ -354,7 +363,7 @@ def rehearse(journal,output,*,device,device_name,seconds,ffmpeg="ffmpeg",referen
     output.mkdir(parents=True,exist_ok=True)
     with exclusive(journal):
         pin_output(journal,output)
-        producer=Producer(journal,output,ffmpeg)
+        producer=Producer(journal,output,ffmpeg,keep_event_audio)
         reference=ReferenceWriter(reference_path) if reference_path else None
         pump=Pump(reserve,producer.ready,reference)
         presentation=OutputPresentation(presentation_path,pump) if presentation_path else None
@@ -383,6 +392,7 @@ def rehearse(journal,output,*,device,device_name,seconds,ffmpeg="ffmpeg",referen
         report.update({"producer_failed":producer.failed.is_set(),
                        "producer_error":producer.error,
                        "preparation_retries":producer.retries,
+                       "retired_event_audio":producer.retired_audio,
                        "health_failed":health is not None and health.failed.is_set(),
                        "requested_seconds":seconds,
                        "reference":evidence,
@@ -406,11 +416,12 @@ def main(argv=None):
     p.add_argument("--reference",type=Path,help="New WAV capturing exactly the submitted device PCM")
     p.add_argument("--presentation-health",type=Path,help="Dedicated device-phase overlay snapshot")
     p.add_argument("--playout-health",type=Path,help="Dedicated private playout health JSON")
+    p.add_argument("--keep-event-audio",type=int,help="Opt-in rolling retention of acknowledged event WAVs")
     a=p.parse_args(argv)
     if not a.confirm_off_air or a.device<0:
         p.error("Confirm OBS public outputs are disabled; select explicit private device")
     j=PlayoutJournal(a.journal,a.queue,a.session,load_catalog(a.manifest))
-    report=rehearse(j,a.output,device=a.device,device_name=a.device_name,seconds=a.seconds,ffmpeg=a.ffmpeg,reference_path=a.reference,presentation_path=a.presentation_health,health_path=a.playout_health)
+    report=rehearse(j,a.output,device=a.device,device_name=a.device_name,seconds=a.seconds,ffmpeg=a.ffmpeg,reference_path=a.reference,presentation_path=a.presentation_health,health_path=a.playout_health,keep_event_audio=a.keep_event_audio)
     print(json.dumps(report,indent=2))
     return 1 if report["device_errors"] or report["device_underflows"] or report["producer_failed"] or report["reference_failed"] or report["presentation_failed"] or report["health_failed"] else 0
 

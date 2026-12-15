@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import signal
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -250,12 +251,23 @@ def rehearsal_result(children):
     return None
 
 
+def disk_safe(paths,minimum_gib):
+    """Fail closed if monitored volume free space cannot be verified."""
+    try:
+        return all(shutil.disk_usage(path).free>=minimum_gib*1024**3 for path in paths)
+    except OSError:return False
+
+
 def main(argv=None):
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument("--config",type=Path,required=True)
     p.add_argument("--health",type=Path,required=True)
     p.add_argument("--stop-with-playout",action="store_true",help="Stop all rehearsal services when finite playout ends")
+    p.add_argument("--disk-path",type=Path,action="append",default=[])
+    p.add_argument("--minimum-free-gib",type=int,default=10)
     a=p.parse_args(argv)
+    if not 2<=a.minimum_free_gib<=1000 or any(not q.is_absolute() or not q.is_dir() for q in a.disk_path):
+        p.error("Invalid runtime disk guard configuration")
     specs=load_config(a.config)
     if a.stop_with_playout and not any(s.role=="playout" for s in specs):
         p.error("Rehearsal requires playout role")
@@ -276,6 +288,9 @@ def main(argv=None):
     try:
         while True:
             now=monotonic()
+            if a.disk_path and not disk_safe(a.disk_path,a.minimum_free_gib):
+                print("Station stopped: runtime disk guard",file=sys.stderr,flush=True)
+                return 1
             for c in children:c.tick(now,launch)
             publish(path,children,now)
             if a.stop_with_playout:

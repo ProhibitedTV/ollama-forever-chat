@@ -23,7 +23,7 @@ import station_supervisor
 SCHEMA="night-signal-local-v1"
 REQUIRED={"schema","workspace","database","session","tts_model","music_catalog",
           "audio_device","audio_device_name","ffmpeg"}
-OPTIONAL={"seconds","tts_device","language","voice_a","voice_b","minimum_free_gib","mailbox"}
+OPTIONAL={"seconds","tts_device","language","voice_a","voice_b","minimum_free_gib","mailbox","keep_event_audio"}
 GIB=1024**3
 
 
@@ -141,7 +141,9 @@ def plan(d,*,environ=None):
                    "--manifest",str(catalog),"--output",str(output),"--device",str(audio_device),
                    "--device-name",audio_name,"--ffmpeg",str(ffmpeg),"--seconds",str(seconds),
                    "--confirm-off-air","--presentation-health",str(ph),"--playout-health",str(ah)])
-    return {"workspace":root,"queue":queue,"state":state,"output":output,"supervisor_health":sup_health,
+    if "keep_event_audio" in d:
+        services[-1]["args"]+=["--keep-event-audio",str(integer(d["keep_event_audio"],"keep_event_audio",1,10000))]
+    return {"disk_paths":[root,db.parent],"minimum_free_gib":min_free,"workspace":root,"queue":queue,"state":state,"output":output,"supervisor_health":sup_health,
             "manifest":{"services":services},"session_cursor":cursor,"approved_cues":len(cues),
             "free_gib":round(free/GIB,2),"database_free_gib":round(db_free/GIB,2)}
 
@@ -170,7 +172,8 @@ def main(argv=None):
     with tempfile.TemporaryDirectory(prefix=".station-config-",dir=result["state"]) as tmp:
         path=Path(tmp)/"services.json"
         path.write_text(json.dumps(result["manifest"]),encoding="utf-8")
-        return station_supervisor.main(["--config",str(path),"--health",str(result["supervisor_health"]),"--stop-with-playout"])
+        disk_args=[arg for q in result["disk_paths"] for arg in ("--disk-path",str(q))]
+        return station_supervisor.main(["--config",str(path),"--health",str(result["supervisor_health"]),"--stop-with-playout","--minimum-free-gib",str(result["minimum_free_gib"]),*disk_args])
 
 
 if __name__=="__main__":
