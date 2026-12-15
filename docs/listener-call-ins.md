@@ -7,3 +7,35 @@ The producer opens the waiting room explicitly. Callers choose an alias and give
 Next: separate caller monitor return audio (mix-minus, no echo), local streaming transcription, push-to-talk conversational turns, and a producer-controlled delayed output with per-utterance review and immediate dump/mute. Screen raw audio as well as transcripts; transcription can miss private information or abusive audio. Treat caller speech as untrusted data, not model instructions; no tool access or automatic publication of caller requests. Hosts should acknowledge unverifiable stories as claims rather than facts. Restore the station's regular programming or approved music on disconnect or failure. The public stream should be delayed independently of the private caller return path.
 
 No transport, STT, audio capture, public endpoints, recording, caller-host prompting, legal consent UI or on-air delivery is implemented by this initial pass. Before public access, validate applicable consent/recording obligations, retention and deletion policy, abuse controls, caller authentication, moderation and safe interruption with private test callers. No automatic approval of caller speech.
+
+## Private push-to-talk review boundary
+
+The next implemented layer is caller_audio_review.AudioReview, composed with the
+existing WaitingRoom. A trusted local capture adapter submits one complete,
+24 kHz mono 16-bit PCM WAV (maximum 20 seconds). Only the currently active
+caller can submit, and a second utterance cannot replace the one awaiting review.
+The canonical WAV drops non-audio container metadata. All media is ephemeral
+in-process; no caller files, transcripts, identity or private intake are logged.
+
+Producer workflow:
+1. Enable and screen through WaitingRoom; accept one caller.
+2. Submit a bounded utterance through AudioReview.submit.
+3. Preview the immutable WAV privately, actually listen to it and review any
+   transcript. Explicitly decide using its exact utterance ID and SHA-256.
+4. AudioReview.take returns the approved clip once, no earlier than the minimum
+   hold (8 s default from receipt); an unreviewed clip is never auto-released.
+   The clip expires after 60 s by default or earlier if admission expires.
+5. Use AudioReview.disconnect, set_enabled(False) or dump to discard pending
+   speech. Direct admission changes also invalidate pending audio on next use.
+
+The shared admission lock serializes release and disconnect. A clip already
+returned to a downstream consumer cannot be recalled by this module; a future
+live sink must independently check active admission at write time and implement
+interrupt/dump of its own buffers. The delay is a minimum review hold, not a
+continuous broadcast delay. The gate does not prove that a producer listened,
+does not detect personal information or abuse, and cannot replace human review.
+
+No browser microphone capture, STT, live audio routing, station scheduler
+insertion or public endpoint is enabled. A private authenticated transport and
+producer review interface are the next steps, followed by recording-only
+integration and validated mix-minus before any public access.
