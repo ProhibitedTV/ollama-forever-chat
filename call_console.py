@@ -242,8 +242,38 @@ class Handler(BaseHTTPRequestHandler):
         name,mime=files[self.path]
         self.reply(200,(ASSETS/name).read_bytes(),mime)
 
+    def discard_small_denied_body(self):
+        """Avoid a TCP reset from closing with unread small request data.
+
+        Never parse or authorize it. Do not drain uploads, ambiguous framing
+        or Expect requests. The local denial path has a short total deadline.
+        """
+        from time import monotonic
+        lengths=self.headers.get_all("Content-Length",[])
+        if (self.headers.get("Transfer-Encoding") is not None
+                or self.headers.get("Expect") is not None or len(lengths)!=1
+                or not lengths[0].isascii() or not lengths[0].isdigit()
+                or len(lengths[0])>4):
+            return
+        remaining=int(lengths[0])
+        if not 0<remaining<=1024:return
+        old=self.connection.gettimeout()
+        deadline=monotonic()+.25
+        try:
+            while remaining:
+                left=deadline-monotonic()
+                if left<=0:break
+                self.connection.settimeout(left)
+                block=self.rfile.read1(remaining)
+                if not block:break
+                remaining-=len(block)
+        except OSError:pass
+        finally:self.connection.settimeout(old)
+
     def do_POST(self):
         if not self.permitted(post=True):
+            self.close_connection=True
+            self.discard_small_denied_body()
             self.reply(403,{"error":"Local same-origin access only"})
             return
         try:

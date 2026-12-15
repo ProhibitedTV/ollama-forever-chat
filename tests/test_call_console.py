@@ -83,3 +83,12 @@ class ConsoleTests(unittest.TestCase):
         token,_=self.admit()
         self.assertEqual(self.post("caller/audio",token,b"bad")[0],400)
         self.assertEqual(self.producer("preview",{"id":"old","sha256":"wrong"})[0],400)
+
+
+    def test_denied_small_body_never_dispatches(self):
+        from unittest.mock import patch
+        with patch.object(self.console,"dispatch",side_effect=AssertionError("denied request dispatched")):
+            for _ in range(8):
+                status,_=self.post("producer/status",self.console.producer_key,
+                    data={"padding":"x"*256},origin="https://evil.example")
+                self.assertEqual(status,403)
