@@ -1,0 +1,13 @@
+# Full studio environment review
+
+Run from the repository root on Anubis with the original saved Night Signal studio (or an original studio copy containing the current human rigs, not an already-refined scene). No public broadcast or external service is involved.
+
+```powershell
+python visual/run_environment_review.py --blender "C:/Program Files/Blender Foundation/Blender 4.5/blender.exe" --source "C:/local/night_signal_rigged.blend" --output "C:/local/night_signal_review_01" --scale 50
+```
+
+Use the actual installed Blender executable and source path. Begin with half-resolution for a structural smoke; use a new output directory, --scale 100, and optionally --materials with a reviewed staged manifest and --optics for the final review. --photos and --glass are optional. Do not enable unreviewed assets. This is a local trusted-scene workflow; automatic execution of embedded Python is disabled. If a rig relies on scripted drivers, inspect that limitation before using the comparison as character evidence.
+
+The runner executes midnight lighting and archive, recessed control room, heritage/acoustic details, close-up hardware, optional photographic materials/optics, then the four original camera renders before and after at fixed frame and exposure. It retains every intermediate blend and a separate log per stage, checks source SHA256, validates output existence, checks PNG headers, hashes and camera matrices, and writes completed.json only when all stages and comparisons pass. Failed runs keep logs but no completion record. Run each variant into a new directory. Intermediate .blend files may be large; verify free disk space. External texture paths remain local.
+
+A successful run is structural/render evidence, not proof of photorealism or realtime performance. Inspect all eight stills side by side, including face lighting, mouth and mic clearance, window depth, practicals, paper print quality, wood grain and focus. The optional optics changes focus, not camera transforms. Keep human asset provenance and files local. Benchmark actual animation plus TTS/OBS separately. The regression suite exercises orchestration with fake outputs; it does not launch Blender or decode the synthetic PNG fixtures.

@@ -1,0 +1,179 @@
+"""Run the complete Night Signal environment refinement and locked A/B review.
+
+Local Blender only; no network, streaming, or modification of the source blend.
+"""
+import argparse
+import hashlib
+import json
+from pathlib import Path
+import shutil
+import struct
+import subprocess
+from time import monotonic
+
+HERE = Path(__file__).resolve().parent
+CAMERAS = ("CAM_WIDE", "CAM_ELIAS", "CAM_GRANT", "CAM_BREAK")
+
+
+def digest(path):
+    with Path(path).open("rb") as f:
+        return hashlib.file_digest(f,"sha256").hexdigest()
+
+
+def command(blender, source, script, args):
+    return [str(blender), "--background", "--disable-autoexec", str(source),
+            "--python-exit-code", "1", "--python", str(HERE/script), "--",
+            *map(str,args)]
+
+
+def build_steps(blender, source, root, *, photos=None, materials=None, optics=False,
+                glass=False, frame=1, engine="CYCLES", scale=100, samples=32):
+    """Return ordered commands and required outputs. Keep source paths absolute."""
+    steps=[]
+    current=source
+    def add(name, script, args, outputs, next_source=None):
+        nonlocal current
+        steps.append((name,command(blender,current,script,args),outputs))
+        if next_source is not None:
+            current=next_source
+    out=root/"01_midnight.blend"
+    add("01_midnight","refine_midnight_studio.py",
+        ["--output",out]+(["--photos",photos] if photos else []),[out],out)
+    out=root/"02_control_room.blend"
+    report=root/"02_control_room.json"
+    add("02_control_room","refine_control_room.py",
+        ["--output",out,"--report",report]+(["--glass"] if glass else []),[out,report],out)
+    out=root/"03_heritage.blend"
+    report=root/"03_heritage.json"
+    add("03_heritage","refine_heritage.py",["--output",out,"--report",report],[out,report],out)
+    out=root/"04_closeups.blend"
+    add("04_closeups","refine_closeups.py",["--output",out],[out],out)
+    if materials or optics:
+        out=root/"05_photographic.blend"
+        report=root/"05_photographic.json"
+        args=["--output",out,"--report",report]
+        if materials:
+            args+=["--manifest",materials]
+        if optics:
+            args+=["--optics"]
+        add("05_photographic","refine_photographic.py",args,[out,report],out)
+    final=current
+    settings=["--frame",frame,"--engine",engine,"--scale",scale,"--samples",samples]
+    for name,blend in (("review_before",source),("review_after",final)):
+        folder=root/name
+        outputs=[folder/"review.json"]+[folder/(c+".png") for c in CAMERAS]
+        steps.append((name,command(blender,blend,"render_studio_review.py",
+                                    ["--output",folder]+settings),outputs))
+    return steps,final
+
+
+def png_dimensions(path):
+    # Lightweight header check; actual render inspection is a separate gate.
+    with path.open("rb") as f:
+        header=f.read(24)
+    if len(header)!=24 or header[:8]!=b"\x89PNG\r\n\x1a\n" or header[12:16]!=b"IHDR":
+        raise ValueError("Invalid PNG header: "+str(path))
+    return list(struct.unpack(">II",header[16:24]))
+
+
+def verify_review(folder, source, *, frame, engine, scale, samples):
+    data=json.loads((folder/"review.json").read_text(encoding="utf-8"))
+    dims=[1920*scale//100,1080*scale//100]
+    if (data.get("schema")!=1 or data.get("source_sha256")!=digest(source)
+            or data.get("resolution")!=dims or data.get("frame")!=frame
+            or data.get("engine")!=engine or (engine=="CYCLES" and data.get("cycles_samples")!=samples)):
+        raise ValueError("Review metadata mismatch: "+str(folder))
+    shots=data.get("shots")
+    if not isinstance(shots,list) or [s.get("camera") for s in shots]!=list(CAMERAS):
+        raise ValueError("Missing or reordered camera review")
+    for shot in shots:
+        name=shot["camera"]+".png"
+        path=folder/name
+        if shot.get("path")!=name or shot.get("sha256")!=digest(path) or png_dimensions(path)!=dims:
+            raise ValueError("Invalid review image: "+name)
+    return data
+
+
+def compare_reviews(before,after):
+    for key in ("engine","frame","resolution","cycles_samples","exposure","view_transform","blender"):
+        if before.get(key)!=after.get(key):
+            raise ValueError("A/B setting mismatch: "+key)
+    for a,b in zip(before["shots"],after["shots"]):
+        if a.get("camera")!=b.get("camera") or a.get("matrix")!=b.get("matrix"):
+            raise ValueError("A/B camera transform mismatch")
+
+
+def execute(blender,source,root,*,photos=None,materials=None,optics=False,
+            glass=False,frame=1,engine="CYCLES",scale=100,samples=32,
+            timeout=1800,runner=subprocess.run):
+    source=Path(source).resolve(strict=True)
+    root=Path(root).resolve()
+    if source.suffix.lower()!=".blend" or not source.is_file():
+        raise ValueError("Expected original saved .blend")
+    if engine not in ("CYCLES","BLENDER_EEVEE_NEXT") or scale not in (50,100) or not 1<=samples<=256 or not 1<=timeout<=7200:
+        raise ValueError("Unsupported review settings")
+    if photos:
+        photos=Path(photos).resolve(strict=True)
+    if materials:
+        materials=Path(materials).resolve(strict=True)
+    steps,final=build_steps(blender,source,root,photos=photos,materials=materials,
+                            optics=optics,glass=glass,frame=frame,engine=engine,
+                            scale=scale,samples=samples)
+    source_hash=digest(source)
+    root.mkdir(parents=True,exist_ok=False)
+    records=[]
+    for name,argv,outputs in steps:
+        log=root/(name+".log")
+        started=monotonic()
+        with log.open("xb") as f:
+            result=runner(argv,stdout=f,stderr=subprocess.STDOUT,check=False,timeout=timeout)
+        if result.returncode!=0:
+            raise RuntimeError(name+" failed; inspect "+str(log))
+        if any(not p.is_file() or p.stat().st_size==0 for p in outputs):
+            raise RuntimeError(name+" missing output; inspect "+str(log))
+        records.append({"stage":name,"seconds":round(monotonic()-started,3),
+                        "log":log.name,"outputs":[{"path":p.relative_to(root).as_posix(),
+                                                   "sha256":digest(p)} for p in outputs]})
+        if digest(source)!=source_hash:
+            raise RuntimeError("Source blend changed during workflow")
+    settings={"frame":frame,"engine":engine,"scale":scale,"samples":samples}
+    before=verify_review(root/"review_before",source,**settings)
+    after=verify_review(root/"review_after",final,**settings)
+    compare_reviews(before,after)
+    result={"schema":1,"source":str(source),"source_sha256":source_hash,
+            "final_blend":final.name,"final_sha256":digest(final),
+            "stages":records,"review_settings":settings,
+            "photos_requested":bool(photos),"materials_requested":bool(materials),
+            "optics_requested":optics,"glass_requested":glass,
+            "native_review_complete":True,"visual_acceptance":"pending human inspection"}
+    with (root/"completed.json").open("x",encoding="utf-8") as f:
+        json.dump(result,f,indent=2)
+    return result
+
+
+def main():
+    p=argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--blender",default="blender")
+    p.add_argument("--source",type=Path,required=True)
+    p.add_argument("--output",type=Path,required=True)
+    p.add_argument("--photos",type=Path)
+    p.add_argument("--materials",type=Path)
+    p.add_argument("--optics",action="store_true")
+    p.add_argument("--glass",action="store_true")
+    p.add_argument("--frame",type=int,default=1)
+    p.add_argument("--engine",choices=("CYCLES","BLENDER_EEVEE_NEXT"),default="CYCLES")
+    p.add_argument("--scale",type=int,choices=(50,100),default=100)
+    p.add_argument("--samples",type=int,default=32)
+    p.add_argument("--timeout",type=int,default=1800,help="Per-stage timeout in seconds")
+    a=p.parse_args()
+    blender=shutil.which(a.blender)
+    if not blender:
+        raise FileNotFoundError("Blender executable not found; supply --blender")
+    result=execute(blender,a.source,a.output,photos=a.photos,materials=a.materials,
+                   optics=a.optics,glass=a.glass,frame=a.frame,engine=a.engine,
+                   scale=a.scale,samples=a.samples,timeout=a.timeout)
+    print(json.dumps(result,indent=2))
+
+
+if __name__=="__main__":
+    main()
