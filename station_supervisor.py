@@ -12,6 +12,7 @@ import sys
 import tempfile
 from time import monotonic,sleep
 from playout_health import read as read_playout_health
+from supervisor_lease import acquire,LeaseBusy
 
 SCHEMA="night-signal-supervisor-v1"
 ROOT=Path(__file__).resolve().parent
@@ -285,13 +286,14 @@ def main(argv=None):
     if path.exists() and read(path) is None:
         p.error("Dedicated supervisor health path required")
     path.parent.mkdir(parents=True,exist_ok=True)
-    # Exclusive local lease. A crash leaves it behind: verify no children remain
-    # before an operator removes the lease. Never silently duplicate generators.
-    lease=path.with_name(path.name+".lock")
     try:
-        with lease.open("x",encoding="ascii") as f:f.write(str(os.getpid())+"\n")
-    except FileExistsError:
-        p.error("Supervisor lease exists; verify previous process and children")
+        with acquire(path) as lease:
+            return supervise(a,specs,path,lease)
+    except LeaseBusy as exc:
+        p.error(str(exc))
+
+
+def supervise(a,specs,path,lease):
     children=[Child(s) for s in specs]
     def terminate(*_):raise KeyboardInterrupt
     previous=signal.signal(signal.SIGTERM,terminate)
