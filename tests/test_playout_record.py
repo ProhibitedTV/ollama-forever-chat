@@ -99,3 +99,33 @@ class RecordingSinkTests(unittest.TestCase):
     def test_real_encoder_speech(self):
         self.speech()
         self.assertEqual(rehearse(self.j, self.out, events=1)[0]["frames"], 60000)
+
+    def test_paced_presentation_follows_actual_recorded_events(self):
+        from presentation import Presentation,read
+        now=[0]
+        states=[]
+        path=self.root/"presentation.json"
+        def wait(seconds):
+            data=read(path)
+            states.append(data["phase"])
+            now[0]+=seconds
+            if data["phase"]=="break":
+                self.speech()
+        p=Presentation(path,clock=lambda:now[0],wait=wait)
+        result=rehearse(self.j,self.out,events=2,encoder=fake_encoder,presentation=p)
+        self.assertEqual([r["event"]["kind"] for r in result],["break","speech"])
+        self.assertIn("break",states)
+        self.assertIn("speech",states)
+        self.assertEqual(read(path)["phase"],"stopped")
+        self.assertAlmostEqual(now[0],2.25)
+        self.assertEqual(self.j.status()["cursor"],1)
+
+    def test_paced_failure_preserves_pending_event(self):
+        from presentation import Presentation,read
+        path=self.root/"presentation.json"
+        def fail(_):raise RuntimeError("Injected interruption")
+        p=Presentation(path,wait=fail)
+        with self.assertRaises(RuntimeError):
+            rehearse(self.j,self.out,events=1,encoder=fake_encoder,presentation=p)
+        self.assertEqual(self.j.status()["sequence"],0)
+        self.assertEqual(read(path)["phase"],"failed")

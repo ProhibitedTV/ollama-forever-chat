@@ -139,7 +139,7 @@ def record_event(journal, event, output, *, ffmpeg="ffmpeg", encoder=None):
     return info
 
 
-def rehearse(journal, output, *, events=4, ffmpeg="ffmpeg", encoder=None):
+def rehearse(journal, output, *, events=4, ffmpeg="ffmpeg", encoder=None, presentation=None):
     if type(events) is not int or not 1 <= events <= 1000:
         raise ValueError("Invalid event count")
     output = Path(output).resolve()
@@ -147,11 +147,23 @@ def rehearse(journal, output, *, events=4, ffmpeg="ffmpeg", encoder=None):
     results = []
     with exclusive(journal):
         pin_output(journal, output)
-        for _ in range(events):
-            event = journal.next_event()
-            info = record_event(journal, event, output, ffmpeg=ffmpeg, encoder=encoder)
-            journal.acknowledge(event)
-            results.append(info)
+        try:
+            for _ in range(events):
+                event = journal.next_event()
+                if presentation:
+                    presentation.write("preparing",event.sequence)
+                info = record_event(journal, event, output, ffmpeg=ffmpeg, encoder=encoder)
+                if presentation:
+                    presentation.pace(event,info["duration_seconds"])
+                journal.acknowledge(event)
+                results.append(info)
+        except BaseException:
+            if presentation:
+                presentation.write("failed")
+            raise
+        else:
+            if presentation:
+                presentation.write("stopped")
     return results
 
 
@@ -167,12 +179,17 @@ def main(argv=None):
     p.add_argument("--turns-per-segment", type=int, default=4)
     p.add_argument("--buffer-seconds", type=float, default=15)
     p.add_argument("--ffmpeg", default="ffmpeg")
+    p.add_argument("--presentation-health",type=Path,help="Enable real-time paced off-air presentation; no device playback")
     args = p.parse_args(argv)
     try:
         journal = PlayoutJournal(args.journal, args.queue, args.session, load_catalog(args.manifest),
                                  start=args.start, turns_per_segment=args.turns_per_segment,
                                  buffer_seconds=args.buffer_seconds)
-        for event in rehearse(journal, args.output, events=args.events, ffmpeg=args.ffmpeg):
+        presentation=None
+        if args.presentation_health:
+            from presentation import Presentation
+            presentation=Presentation(args.presentation_health)
+        for event in rehearse(journal, args.output, events=args.events, ffmpeg=args.ffmpeg,presentation=presentation):
             print(json.dumps(event), flush=True)
         return 0
     except (OSError, ValueError, EOFError, wave.Error, sqlite3.Error,
