@@ -6,7 +6,7 @@ from mathutils import Vector
 
 import build_night_signal as ns
 from refine_control_room import stem
-from studio_tape_layout import patch_routes,tape_route,validate
+from studio_tape_layout import patch_routes,tape_mesh,carton_centers,TAPE_Y,validate
 
 
 def preflight(scene):
@@ -23,6 +23,9 @@ def preflight(scene):
     if (len(originals)!=4 or any(o.parent or o.animation_data for o in originals)
             or any(sum(stem(o)==name for o in originals)!=2 for name in ("Tape reel","Tape hub"))):
         raise ValueError("Original reel assembly changed")
+    racks=[o for o in scene.objects if stem(o)=="Equipment rack" and o.location.x<0]
+    if len(racks)!=1 or racks[0].parent or racks[0].animation_data or (racks[0].location-Vector((-2.57,2.36,.69))).length>.005 or (racks[0].dimensions-Vector((.69,.69,1.38))).length>.005 or any(abs(v)>1e-5 for v in racks[0].rotation_euler):
+        raise ValueError("Archive rack changed; inspect manually")
     return originals
 
 
@@ -67,16 +70,15 @@ def apply(originals):
         ns.cyl("Reel spindle hub",(x,2.230,z),.015,.010,dark,(0,1,0))
         ns.cyl("Reel spindle cap",(x,2.223,z),.006,.006,metal,(0,1,0))
     # Narrow flat ribbon, not a round cord. The stylized route is stationary.
-    points=tape_route()
-    verts=[(x,y,z+dz) for x,y,z in points for dz in (-.0032,.0032)]
+    verts,faces=tape_mesh()
     mesh=bpy.data.meshes.new("Tape path ribbon")
-    mesh.from_pydata(verts,[],[(2*i,2*i+1,2*i+3,2*i+2) for i in range(len(points)-1)])
+    mesh.from_pydata(verts,[],faces)
     mesh.update()
     obj=ns.place(bpy.data.objects.new("Tape path ribbon",mesh),"Tape path ribbon",tape)
     mod=obj.modifiers.new("Tape backing thickness","SOLIDIFY");mod.thickness=.00015
-    for x in (.952,1.048):
-        ns.cyl("Tape guide roller",(x,2.231,1.071),.007,.016,metal,(0,1,0))
-    ns.box("Tape head shield",(1,2.235,1.069),(.044,.022,.021),metal,.003)
+    for x in (.945,1.055):
+        ns.cyl("Tape guide roller",(x,TAPE_Y,1.071),.007,.016,metal,(0,1,0))
+    ns.box("Tape head shield",(1,2.263,1.069),(.044,.022,.021),metal,.003)
     for i,(label,x) in enumerate(zip(("STOP","PLAY","REW","REC"),(.94,.98,1.02,1.06))):
         ns.box("Transport key",(x,2.268,1.023),(.029,.013,.018),red if i==3 else metal,.002)
         ns.text("Transport legend",label,(x,2.260,1.008),.008,pale)
@@ -92,4 +94,14 @@ def apply(originals):
             ns.box("Desk edge cable clip",(x,-1.275,z),(.016,.008,.010),dark,.0015)
         # Keep the cable terminus visibly captive at a covered cable-entry block.
         ns.box("Desk patch cable entry",(x,-1.273,.823),(.024,.014,.018),dark,.002)
-    return {"reels":2,"patch_leads":3,"tape_transport":"static scenic prop"}
+    cardboard=ns.material("Tape / aged cardboard",(.43,.32,.20),.9)
+    label_stock=ns.material("Tape / faded label stock",(.58,.49,.34),.85)
+    ink=ns.material("Tape / faded type",(.026,.029,.025),.86)
+    for i,(x,y,z) in enumerate(carton_centers()):
+        ns.box("Archive tape carton",(x,y,z),(.205,.202,.025),cardboard,.003)
+        ns.box("Tape carton spine label",(x,y-.102,z),(.18,.002,.018),label_stock,.001)
+        ns.text("Tape carton catalog",("FIELD AUDIO","SIGNAL LOG","NIGHT ARCHIVE")[i]+
+                " / "+str(i+1).zfill(2),(x,y-.104,z),.009,ink)
+        ns.box("Tape carton top index",(x,y+.033,z+.013),(.145,.044,.001),label_stock,0)
+        ns.text("Tape carton accession","NS / "+str(i+1).zfill(2),(x,y+.033,z+.014),.013,ink,(0,0,0))
+    return {"reels":2,"patch_leads":3,"archive_cartons":3,"tape_transport":"static scenic prop"}

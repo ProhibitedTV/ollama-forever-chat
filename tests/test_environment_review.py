@@ -215,3 +215,17 @@ class EnvironmentReviewTests(unittest.TestCase):
             self.assertTrue(all(p[1]<=-1.05 for p in route))
             self.assertLess(route[-1][2],.94)
         self.assertEqual(len(tape_route()),6)
+
+
+    def test_tape_ribbon_axial_width_and_carton_stack(self):
+        from visual.studio_tape_layout import tape_mesh,tape_route,carton_centers,TAPE_WIDTH,validate
+        validate()
+        verts,faces=tape_mesh()
+        self.assertEqual(len(faces),len(tape_route())-1)
+        for a,b in zip(verts[::2],verts[1::2]):
+            self.assertEqual((a[0],a[2]),(b[0],b[2]))
+            self.assertAlmostEqual(b[1]-a[1],TAPE_WIDTH)
+        centers=carton_centers()
+        self.assertEqual(len(centers),3)
+        self.assertAlmostEqual(centers[0][2]-.0125,1.3805)
+        self.assertTrue(all(b[2]-a[2]>=.025 for a,b in zip(centers,centers[1:])))
