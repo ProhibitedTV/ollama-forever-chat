@@ -1,6 +1,7 @@
 """Content-free caller telemetry for the private read-only dashboard."""
 from datetime import datetime, timezone
 import json
+import math
 import os
 from pathlib import Path
 import tempfile
@@ -11,6 +12,8 @@ COUNTS = ("waiting", "screened", "active")
 STATS = ("screened", "rejected", "turns", "errors")
 FAULTS = (None, "worker_error", "worker_timeout", "operator_stop", "stopped")
 MAX_BYTES = 8192
+LATENCY_KEYS=("hold_and_queue","transcription","input_moderation","host_pickup",
+              "host_reply_and_moderation","tts_queue_and_poll","total")
 
 
 def snapshot(console):
@@ -34,6 +37,9 @@ def snapshot(console):
             "fault": worker["fault"],
             "queue": counts,
             "stats": {k: console.auto.stats[k] for k in STATS} if console.auto else None,
+            "latency": None if console.returns is None else {
+                "delivered":console.returns.delivered,
+                "last":console.returns.last_latency},
             "phase": ("closed" if not console.room.enabled else
                       "idle" if active is None else
                       "screening_audio" if clip else
@@ -95,7 +101,8 @@ def read(path, *, now=None):
             return None
         d=json.loads(raw)
         keys={"schema","updated_at","autonomous","enabled","worker_running","fault","queue","stats","phase"}
-        if (not isinstance(d,dict) or set(d)!=keys or d["schema"]!=SCHEMA
+        # Older v1 snapshots did not include optional latency telemetry.
+        if (not isinstance(d,dict) or set(d) not in (keys,keys|{"latency"}) or d["schema"]!=SCHEMA
                 or any(type(d[k]) is not bool for k in ("autonomous","enabled","worker_running"))
                 or d["fault"] not in FAULTS
                 or d["phase"] not in ("closed","idle","screening_audio","host_pending","return_pending","caller_active")
@@ -104,6 +111,17 @@ def read(path, *, now=None):
                 or (d["stats"] is None if d["autonomous"] else d["stats"] is not None)
                 or (d["stats"] is not None and not valid_counts(d["stats"],STATS,10**12))):
             return None
+        latency=d.get("latency")
+        if latency is not None:
+            if (not isinstance(latency,dict) or set(latency)!={"delivered","last"}
+                    or type(latency["delivered"]) is not int or not 0<=latency["delivered"]<=10**12):
+                return None
+            last=latency["last"]
+            if last is not None:
+                if (not isinstance(last,dict) or set(last)!=set(LATENCY_KEYS)
+                        or any(type(v) not in (int,float) or not math.isfinite(v) or not 0<=v<=3600 for v in last.values())
+                        or abs(sum(last[k] for k in LATENCY_KEYS[:-1])-last["total"])>.01):
+                    return None
         stamp=datetime.fromisoformat(d["updated_at"])
         if stamp.tzinfo is None:
             return None

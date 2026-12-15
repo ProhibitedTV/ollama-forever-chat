@@ -80,6 +80,7 @@ class CallerTurn:
     topic: str
     summary: str
     expires_at: float
+    timing: tuple | None = None
 
 
 class AutonomousCalls:
@@ -124,7 +125,11 @@ class AutonomousCalls:
             self._prune()
             if not self.room.enabled:
                 return
-            waiting=next((c for c in self.room.snapshot() if c.state=="waiting"),None)
+            # Prioritize the current caller over admitting additional listeners.
+            # Keep the configured hold intact; do not start a long pitch check while
+            # an active utterance is waiting to be transcribed.
+            waiting=None if self.review.preview() is not None else next(
+                (c for c in self.room.snapshot() if c.state=="waiting"),None)
         if waiting:
             try:
                 approved=checked(self.moderator,waiting.pitch,500) is not None
@@ -150,7 +155,11 @@ class AutonomousCalls:
             if self.room.clock()<clip.received_at+self.review.delay:
                 return
         try:
-            result=checked(self.moderator,self.transcribe(clip.audio),3000)
+            started=self.room.clock()
+            transcript=self.transcribe(clip.audio)
+            transcribed=self.room.clock()
+            result=checked(self.moderator,transcript,3000)
+            screened=self.room.clock()
         except Exception:
             self.stats["errors"]+=1
             result=None
@@ -165,7 +174,8 @@ class AutonomousCalls:
                 return
             topic,summary=result
             self._turn=CallerTurn(clip.caller_id,clip.id,topic,summary,
-                                  self.room.clock()+self.turn_seconds)
+                                  self.room.clock()+self.turn_seconds,
+                                  (clip.received_at,started,transcribed,screened))
             self._count[clip.caller_id]=self._count.get(clip.caller_id,0)+1
             self.stats["turns"]+=1
 

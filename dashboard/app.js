@@ -51,6 +51,13 @@ function show(data) {
 function showCallerHealth(data) {
   const h=data.caller_health;
   const fresh=h && !h.stale;
+  const last=fresh?h.latency?.last:null;
+  set("callLatency",last?last.total.toFixed(1)+" s":"—");
+  set("callDelivered",fresh?h.latency?.delivered??"—":"—");
+  const stages=[["Hold / worker queue","hold_and_queue"],["Whisper","transcription"],["Input moderation","input_moderation"],["Host pickup","host_pickup"],["Reply / moderation","host_reply_and_moderation"],["TTS queue / retrieval","tts_queue_and_poll"]];
+  el("callTiming").replaceChildren(...(last?stages:[]).map(([label,key])=>{
+    const li=document.createElement("li");li.textContent=label+" · "+last[key].toFixed(2)+" s";return li;
+  }));
   const values=fresh?[h.queue.waiting,h.queue.screened,h.queue.active,h.stats?.screened,h.stats?.rejected,h.stats?.turns,h.stats?.errors]:[];
   ["callWaiting","callScreened","callActive","callAccepted","callRejected","callTurns","callErrors"].forEach((id,i)=>set(id,values[i]??"—"));
   if(!data.caller_health_configured) set("callHealth","Telemetry not configured");

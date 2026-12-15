@@ -79,3 +79,21 @@ class ReturnTests(unittest.TestCase):
         self.ret.commit("utterance",0,self.digest)
         self.assertFalse(self.ret.reject("utterance"))
         self.assertTrue(self.ret.pending(self.cid))
+
+    def test_delivered_latency_is_content_free(self):
+        self.ret.discard()
+        self.now=15
+        self.turn.timing=(0,8,10,13)
+        self.ret.reserve(self.turn)
+        self.now=21
+        self.ret.commit("utterance",0,self.digest)
+        self.write_clip()
+        self.now=31
+        self.assertIsNone(self.ret.audio("other"))
+        self.assertEqual(self.ret.delivered,0)
+        self.assertIsNotNone(self.ret.audio(self.cid))
+        self.assertEqual(self.ret.delivered,1)
+        self.assertEqual(self.ret.last_latency,dict(hold_and_queue=8,transcription=2,
+            input_moderation=3,host_pickup=2,host_reply_and_moderation=6,
+            tts_queue_and_poll=10,total=31))
+        self.assertNotIn("utterance",self.ret.last_latency)

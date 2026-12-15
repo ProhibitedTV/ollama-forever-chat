@@ -92,3 +92,24 @@ class AutonomousTests(unittest.TestCase):
         self.auto.tick()
         self.now=33
         self.assertIsNone(self.auto.take_turn())
+
+    def test_active_audio_prioritized_over_new_pitch(self):
+        self.active_clip()
+        other=self.room.submit("Other","Another light",adult_confirmed=True,
+            ai_notice=True,recording_consent=True,broadcast_consent=True)
+        self.auto.tick()
+        self.assertIsNotNone(self.auto.take_turn())
+        self.assertEqual(next(c for c in self.room.snapshot() if c.id==other).state,"waiting")
+
+    def test_timing_preserves_hold_and_moderation(self):
+        self.active_clip()
+        def transcribe(_):
+            self.now+=3
+            return "A light"
+        def moderate(text):
+            self.now+=2
+            return allow(text)
+        self.auto.transcribe=transcribe
+        self.auto.moderator=moderate
+        self.auto.tick()
+        self.assertEqual(self.auto.take_turn().timing,(0,2,5,9))

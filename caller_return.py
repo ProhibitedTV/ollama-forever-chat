@@ -1,5 +1,6 @@
 """Ephemeral caller-specific return receipts over the existing trusted TTS queue."""
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+import math
 import hashlib
 import io
 from pathlib import Path
@@ -17,6 +18,9 @@ class Receipt:
     expires_at: float
     number: int | None = None
     digest: str | None = None
+    timing: tuple | None = None
+    claimed_at: float | None = None
+    committed_at: float | None = None
 
 
 class ReturnAudio:
@@ -27,6 +31,8 @@ class ReturnAudio:
             raise ValueError("Explicit private TTS queue and session required")
         self.session=session
         self.receipt=None
+        self.last_latency=None
+        self.delivered=0
 
     def prune(self):
         r=self.receipt
@@ -39,7 +45,9 @@ class ReturnAudio:
             raise ValueError("Return slot occupied")
         if not self.room.is_active(turn.caller_id):
             raise ValueError("Caller expired")
-        self.receipt=Receipt(turn.caller_id,turn.utterance_id,self.room.clock()+90)
+        now=self.room.clock()
+        self.receipt=Receipt(turn.caller_id,turn.utterance_id,now+90,
+                             timing=getattr(turn,"timing",None),claimed_at=now)
 
     def commit(self,utterance,number,digest):
         self.prune()
@@ -48,7 +56,7 @@ class ReturnAudio:
                 or type(number) is not int or not 0<=number<10**12
                 or not isinstance(digest,str) or not re.fullmatch(r"[0-9a-f]{64}",digest)):
             raise ValueError("Stale return receipt")
-        self.receipt=Receipt(r.caller_id,r.utterance_id,r.expires_at,number,digest)
+        self.receipt=replace(r,number=number,digest=digest,committed_at=self.room.clock())
 
     def reject(self,utterance):
         """Release only the matching uncommitted host receipt."""
@@ -95,6 +103,15 @@ class ReturnAudio:
         if self.receipt!=r:
             return None
         self.receipt=None
+        self.delivered+=1
+        if r.timing is not None:
+            stamps=(*r.timing,r.claimed_at,r.committed_at,self.room.clock())
+            if (all(type(v) in (int,float) and math.isfinite(v) for v in stamps)
+                    and all(a<=b for a,b in zip(stamps,stamps[1:]))):
+                keys=("hold_and_queue","transcription","input_moderation","host_pickup",
+                      "host_reply_and_moderation","tts_queue_and_poll")
+                self.last_latency={k:round(b-a,3) for k,a,b in zip(keys,stamps,stamps[1:])}
+                self.last_latency["total"]=round(stamps[-1]-stamps[0],3)
         return out.getvalue()
 
     def discard(self):
