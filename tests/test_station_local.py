@@ -41,6 +41,31 @@ class LocalStationTests(unittest.TestCase):
         file=self.root/"services.json";file.write_text(json.dumps(p["manifest"]))
         self.assertEqual(len(load_config(file)),5)
 
+    def test_kokoro_plan_routes_the_same_isolated_queue_to_each_consumer(self):
+        from audio_spool import AudioProfile
+        from audio_mastering import PROFILE
+        from speech_backend import KOKORO_FILES,make_speech
+        model=Path(self.d["tts_model"])
+        for file in KOKORO_FILES:
+            (model/file).write_bytes(file.encode())
+        original=plan(self.d)["queue"]
+        selected=plan(dict(self.d,tts_backend="kokoro"))
+        services={spec["role"]:spec["args"] for spec in selected["manifest"]["services"]}
+        tts=services["tts"]
+        for name,value in (("backend","kokoro"),("device","cpu"),("language","en-us"),
+                           ("voice-a","am_michael"),("voice-b","am_fenrir")):
+            self.assertEqual(tts[tts.index("--"+name)+1],value)
+        profile=AudioProfile(make_speech("kokoro",model,"cpu","en-us").identity+":"+PROFILE,
+                             "am_michael","am_fenrir")
+        self.assertEqual(selected["queue"],original.parent/profile.key)
+        self.assertNotEqual(selected["queue"],original)
+        for role,key in (("hosts","--playout-queue"),("playout","--queue"),("dashboard","--queue")):
+            args=services[role]
+            self.assertEqual(args[args.index(key)+1],str(selected["queue"]))
+        for invalid in ({"tts_device":"cuda:0"},{"voice_a":"Ryan"},{"voice_a":"am_fenrir"}):
+            with self.assertRaises(ValueError):
+                plan(dict(self.d,tts_backend="kokoro",**invalid))
+
     def test_reject_wrong_session_and_disk_budget(self):
         with self.assertRaises(ValueError):plan(dict(self.d,session="absent"))
         with self.assertRaises(ValueError):plan(dict(self.d,minimum_free_gib=31))

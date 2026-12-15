@@ -1,0 +1,6 @@
+# Independent CPU-only runtime for the local station (Python 3.11+).
+kokoro-onnx==0.6.1
+onnxruntime==1.32.0
+soundfile==0.14.0
+sounddevice==0.5.6
+requests>=2.32,<3
