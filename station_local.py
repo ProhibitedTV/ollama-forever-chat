@@ -23,7 +23,7 @@ import station_supervisor
 SCHEMA="night-signal-local-v1"
 REQUIRED={"schema","workspace","database","session","tts_model","music_catalog",
           "audio_device","audio_device_name","ffmpeg"}
-OPTIONAL={"seconds","tts_device","language","voice_a","voice_b","minimum_free_gib","mailbox","keep_event_audio"}
+OPTIONAL={"seconds","tts_device","language","voice_a","voice_b","minimum_free_gib","mailbox","keep_event_audio","max_ahead_turns"}
 GIB=1024**3
 
 
@@ -114,7 +114,8 @@ def plan(d,*,environ=None):
     for target in writable+(queue,):
         if target.exists() and not target.is_dir():raise ValueError("Runtime directory is a file")
     common=["--db",str(db),"--session",session]
-    hosts=common+["--health",str(host_health)]
+    ahead=integer(d.get("max_ahead_turns",12),"max_ahead_turns",4,100)
+    hosts=common+["--health",str(host_health),"--playout-journal",str(journal),"--playout-queue",str(queue),"--max-ahead-turns",str(ahead)]
     services=[]
     def add(role,args):
         services.append({"role":role,"args":args,"retries":5})

@@ -100,9 +100,19 @@ class LocalStationTests(unittest.TestCase):
         player=next(s for s in result["manifest"]["services"] if s["role"]=="playout")
         self.assertEqual(player["args"][-2:],["--keep-event-audio","32"])
         self.assertEqual(result["minimum_free_gib"],10)
-        self.assertIn(self.root,result["disk_paths"])
+        self.assertIn(self.root.resolve(),result["disk_paths"])
         with self.assertRaises(ValueError):plan(dict(self.d,keep_event_audio=0))
         with patch("station_supervisor.shutil.disk_usage",return_value=SimpleNamespace(free=1)):
             self.assertFalse(disk_safe([self.root],10))
         with patch("station_supervisor.shutil.disk_usage",side_effect=OSError):
             self.assertFalse(disk_safe([self.root],10))
+
+
+    def test_hosts_share_backpressure_journal_and_queue(self):
+        result=plan(dict(self.d,max_ahead_turns=8))
+        roles={s["role"]:s["args"] for s in result["manifest"]["services"]}
+        h,p=roles["hosts"],roles["playout"]
+        self.assertEqual(h[h.index("--playout-journal")+1],p[p.index("--journal")+1])
+        self.assertEqual(h[h.index("--playout-queue")+1],p[p.index("--queue")+1])
+        self.assertEqual(h[h.index("--max-ahead-turns")+1],"8")
+        with self.assertRaises(ValueError):plan(dict(self.d,max_ahead_turns=2))
