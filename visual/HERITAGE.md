@@ -13,3 +13,7 @@ Review all four camera angles, particularly silhouette/clearance at desk edges a
 Native Blender execution and render evidence are required before acceptance. These procedural props are authored starting points, not photogrammetry assets. Preserve the original scene; no public broadcast.
 
 Contact correction: cabinet top is 0.9075 m; receiver feet, archive books and QSL box now meet it. The QSL box sits behind the book and clock footprints rather than hovering above them. The clock rim sits on its display base. Native visual review is still needed.
+
+## Cozy late-night pass
+
+Fresh heritage builds now include a low-pile oxblood wool rug with restrained tobacco-colored borders, warm linen reading lamp with a local 24 W floor-facing practical, a stoneware potted plant, and warmer upholstery only on unchanged original chair meshes. All furnishings are placed outside the seated performance footprint except the low-profile rug. Existing hosts, keys, neon and camera placement are left alone. The plant and shade are original editable meshes; their geometry and native light behavior remain unverified. Inspect the wide/break shots for rug contact, leaf silhouettes, shade translucency appearance, and unwanted occlusion. Rebuild from the original studio to include the new pass; do not rerun heritage on an existing refined file.

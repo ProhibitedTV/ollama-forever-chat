@@ -16,6 +16,7 @@ from mathutils import Matrix, Vector
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import build_night_signal as ns
 from refine_control_room import snapshot, boxes, PROTECTED
+from cozy_details import apply as apply_cozy
 
 COLLECTION = "09 Acoustic and heritage detail"
 
@@ -200,6 +201,8 @@ def apply(scene):
     for i in range(4):
         ns.box("Tuning log ruled row",(-1.73,-1.048+i*.022,1.009),(.16,.001,.001),muted,0)
 
+    cozy=apply_cozy(scene)
+
     # Reduce sculpted-looking procedural roughness on existing archival furniture only
     # by adding a material with millimeter-scale relief to the newly introduced fabrics.
     bpy.context.view_layer.update()
@@ -210,7 +213,7 @@ def apply(scene):
     return {"schema":1,"protected_state_unchanged":True,
             "objects_before":count_before,"objects_after":len(scene.objects),
             "receiver":"fictional original shortwave hardware",
-            "clock":"static scenic prop"}
+            "clock":"static scenic prop","cozy":cozy}
 
 
 def main():
