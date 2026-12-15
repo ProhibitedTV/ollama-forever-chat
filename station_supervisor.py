@@ -14,10 +14,10 @@ from time import monotonic,sleep
 SCHEMA="night-signal-supervisor-v1"
 ROOT=Path(__file__).resolve().parent
 SCRIPTS={"hosts":"service.py","tts":"audio_worker.py","callers":"call_console.py",
-         "dashboard":"dashboard.py","telemetry":"station_health.py"}
+         "dashboard":"dashboard.py","telemetry":"station_health.py","voicemail":"voicemail.py"}
 STATES=("starting","running","backoff","stopped","exhausted","failed")
 # Host exit 1 represents permanent failure; retry only its documented temporary status.
-RETRY_CODES={"hosts":{75},"callers":{75},"tts":{1},"dashboard":{1},"telemetry":{1}}
+RETRY_CODES={"hosts":{75},"callers":{75},"tts":{1},"dashboard":{1},"telemetry":{1},"voicemail":{75}}
 
 
 @dataclass(frozen=True)
@@ -49,6 +49,8 @@ def load_config(path):
             raise ValueError("Supervised caller service must be autonomous")
         specs.append(Spec(role,tuple(args),retries))
     if not specs:raise ValueError("At least one service required")
+    if {"callers","voicemail"}<={s.role for s in specs}:
+        raise ValueError("Choose either live callers or voicemail, not both")
     return specs
 
 
@@ -115,6 +117,7 @@ def launch(spec):
     env={k:v for k,v in os.environ.items() if not k.startswith("NIGHT_SIGNAL_")}
     needed={"hosts":("NIGHT_SIGNAL_HOST_KEY",),
             "callers":("NIGHT_SIGNAL_HOST_KEY","NIGHT_SIGNAL_CALLER_INVITE"),
+            "voicemail":("NIGHT_SIGNAL_HOST_KEY","NIGHT_SIGNAL_CALLER_INVITE"),
             "telemetry":("NIGHT_SIGNAL_OBS_PASSWORD",)}.get(spec.role,())
     for key in needed:
         if key in os.environ:env[key]=os.environ[key]

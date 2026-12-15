@@ -3,6 +3,7 @@ import argparse
 from collections import deque
 from dataclasses import dataclass
 import hmac
+import hashlib
 import os
 from pathlib import Path
 from secrets import token_urlsafe
@@ -34,6 +35,9 @@ class Mailbox:
         self.clock,self.capacity=clock,capacity
         self.lock=RLock()
         self.tokens={}
+        self.receipts={}
+        self.last_tick=self.clock()
+        self.fault=None
         self.pending=deque()
         self.approved=deque()
         self.inflight=None
@@ -46,6 +50,7 @@ class Mailbox:
     def prune(self):
         now=self.clock()
         self.tokens={k:v for k,v in self.tokens.items() if v>now}
+        self.receipts={k:v for k,v in self.receipts.items() if v[1]>now}
         for queue in (self.pending,self.approved):
             while queue and queue[0].expires<=now:
                 queue.popleft()
@@ -74,17 +79,22 @@ class Mailbox:
                 if not self.matches(key,self.invite):raise PermissionError()
                 if not all(data.get(k) is True for k in ("adult_confirmed","ai_notice","recording_consent","broadcast_consent")):
                     raise ValueError("Explicit confirmations required")
-                if len(self.tokens)>=self.capacity:raise RuntimeError("Mailbox busy")
+                if len(self.tokens)>=self.capacity or len(self.receipts)>=128:raise RuntimeError("Mailbox busy")
                 token=token_urlsafe(32)
                 self.tokens[token]=self.clock()+300
                 return {"token":token,"state":"ready"}
             if path=="/api/caller/audio":
-                if key not in self.tokens:raise PermissionError()
-                if len(self.pending)+len(self.approved)+int(self.inflight is not None)>=self.capacity:
-                    raise RuntimeError("Mailbox full")
+                if key not in self.tokens and key not in self.receipts:raise PermissionError()
                 audio,_=canonical_wav(data)
+                digest=hashlib.sha256(audio).hexdigest()
+                if key in self.receipts:
+                    if not hmac.compare_digest(digest,self.receipts[key][0]):raise ValueError("Different message already accepted")
+                    return {"accepted":True}
+                if len(self.pending)+len(self.approved)+int(self.inflight is not None)>=self.capacity or len(self.receipts)>=128:
+                    raise RuntimeError("Mailbox full")
                 self.pending.append(Message(token_urlsafe(18),audio,self.clock()+600))
                 del self.tokens[key]
+                self.receipts[key]=(digest,self.clock()+300)
                 self.stats["received"]+=1
                 return {"accepted":True}
             raise LookupError()
@@ -115,16 +125,30 @@ class Mailbox:
     def start(self):
         if self.thread is not None:raise RuntimeError("Already started")
         def work():
-            while not self.stop.is_set():
-                self.tick()
-                self.stop.wait(.25)
+            try:
+                while not self.stop.is_set():
+                    with self.lock:self.last_tick=self.clock()
+                    self.tick()
+                    with self.lock:self.last_tick=self.clock()
+                    self.stop.wait(.25)
+            except Exception:
+                with self.lock:self.fault="worker_error"
+                self.stop.set()
+        self.last_tick=self.clock()
         self.thread=Thread(target=work,daemon=True)
         self.thread.start()
+
+    def check(self):
+        with self.lock:
+            if self.thread is not None and not self.stop.is_set() and self.clock()-self.last_tick>90:
+                self.fault="worker_timeout"
+                self.stop.set()
+            return self.fault
 
     def close(self):
         self.stop.set()
         with self.lock:
-            self.tokens.clear();self.pending.clear();self.approved.clear()
+            self.tokens.clear();self.receipts.clear();self.pending.clear();self.approved.clear()
         if self.thread:self.thread.join(timeout=1)
 
 
@@ -157,6 +181,9 @@ class Server(BaseServer):
         self.health=None
         HTTPServer.__init__(self,("127.0.0.1",port),Handler)
 
+    def service_actions(self):
+        if self.console.check():raise KeyboardInterrupt
+
 
 def main():
     p=argparse.ArgumentParser(description=__doc__)
@@ -174,7 +201,8 @@ def main():
         try:server.serve_forever()
         except KeyboardInterrupt:pass
         finally:box.close()
+    return 75 if box.fault else 0
 
 
 if __name__=="__main__":
-    main()
+    raise SystemExit(main())

@@ -36,7 +36,8 @@ el("submit").onclick=async()=>{
     busy=true;controls();
     try{const r=await api("caller/audio",token,blob,true);if(r.accepted!==true)throw new Error("Unexpected response");
         token="";clear();status("Message received for screening. You may leave now. Airtime is not guaranteed.");
-    }catch(e){if(e.status===403)token="";status(e.message+" If delivery is uncertain, do not assume it aired.");}
+    }catch(e){if(e.status===403){token="";status("Session expired. Delivery is uncertain; do not assume it aired.");}
+        else status(e.message+" You may retry the same recording; duplicate submissions are suppressed within the receipt window.");}
     finally{busy=false;controls();}
 };
 window.addEventListener("pagehide",()=>{mic.cancel();clear();token="";});

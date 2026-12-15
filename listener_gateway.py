@@ -88,13 +88,15 @@ class PilotSessions:
 
 
 class Gateway:
-    def __init__(self,hostname,upstream_port,pilot_key,upstream_key):
+    def __init__(self,hostname,upstream_port,pilot_key,upstream_key,*,voicemail=False):
         if not isinstance(hostname,str) or not re.fullmatch(r"[a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])?",hostname) or "." not in hostname:
             raise ValueError("Explicit HTTPS hostname required")
         if type(upstream_port) is not int or not 1<=upstream_port<=65535:
             raise ValueError("Invalid local studio port")
         if any(not isinstance(k,str) or not TOKEN.fullmatch(k) for k in (pilot_key,upstream_key)) or pilot_key==upstream_key:
             raise ValueError("Separate random pilot and upstream invitation keys required")
+        self.voicemail=voicemail
+        self.routes=({"/api/join","/api/mode","/api/caller/audio"} if voicemail else ROUTES)
         self.hostname=hostname
         self.origin="https://"+hostname
         self.upstream_port=upstream_port
@@ -111,10 +113,10 @@ class Gateway:
         return TOKEN.fullmatch(key) is not None and self.sessions.resolve(key) is not None
 
     def forward(self,path,key,body,mime):
-        if path not in ROUTES:
+        if path not in self.routes:
             return 404,b'{"error":"Not found"}',"application/json"
         if path=="/api/mode":
-            return 200,b'{"autonomous":true}',"application/json"
+            return 200,(b'{"autonomous":true,"voicemail":true}' if self.voicemail else b'{"autonomous":true}'),"application/json"
         public_key=key
         if path=="/api/join":
             if not self.authorized(path,key):
@@ -132,7 +134,8 @@ class Gateway:
             conn.request("POST","/api/mode",b"{}",headers)
             mode=conn.getresponse()
             mode_body=mode.read(8193)
-            if mode.status!=200 or len(mode_body)>8192 or json.loads(mode_body)!={"autonomous":True}:
+            expected={"autonomous":True,"voicemail":True} if self.voicemail else {"autonomous":True}
+            if mode.status!=200 or len(mode_body)>8192 or json.loads(mode_body)!=expected:
                 raise ValueError("Autonomous upstream unavailable")
             conn.close()
             conn.request("POST",path,body,{"Origin":origin,"Authorization":"Bearer "+key,
@@ -158,15 +161,19 @@ class Gateway:
                 if not isinstance(value,dict):
                     raise ValueError("Invalid upstream JSON")
                 if path=="/api/join":
-                    if set(value)!={"token","state"} or value["state"]!="waiting":
+                    state="ready" if self.voicemail else "waiting"
+                    if set(value)!={"token","state"} or value["state"]!=state:
                         raise ValueError("Invalid join response")
-                    value={"token":self.sessions.issue(value["token"]),"state":"waiting"}
+                    value={"token":self.sessions.issue(value["token"]),"state":state}
                 elif path=="/api/caller/status":
                     fields={"state","review_pending","host_pending","return_pending"}
                     if set(value)!=fields or value["state"] not in ("waiting","screened","active") or any(type(value[k]) is not bool for k in fields-{"state"}):
                         raise ValueError("Invalid caller status")
                 elif path=="/api/caller/audio":
-                    if set(value)!={"utterance"} or not isinstance(value["utterance"],str) or not 1<=len(value["utterance"])<=100:
+                    if self.voicemail:
+                        if set(value)!={"accepted"} or value["accepted"] is not True:
+                            raise ValueError("Invalid mailbox receipt")
+                    elif set(value)!={"utterance"} or not isinstance(value["utterance"],str) or not 1<=len(value["utterance"])<=100:
                         raise ValueError("Invalid utterance response")
                     value={"accepted":True}
                 elif path=="/api/caller/hangup":
@@ -240,6 +247,9 @@ class Handler(BaseHTTPRequestHandler):
         if not self.permitted():
             return self.reply(403,b'{"error":"Origin refused"}')
         asset=ASSETS.get(self.path)
+        if self.server.gateway.voicemail and self.path in ("/","/app.js"):
+            name="index.html" if self.path=="/" else "app.js"
+            asset=(ROOT/"voicemail"/name,asset[1])
         if not asset:
             return self.reply(404,b'{"error":"Not found"}')
         self.reply(200,asset[0].read_bytes(),asset[1])
@@ -247,7 +257,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         if not self.permitted(True):
             return self.reply(403,b'{"error":"Origin refused"}')
-        if self.path not in ROUTES:
+        if self.path not in self.server.gateway.routes:
             return self.reply(404,b'{"error":"Not found"}')
         try:
             auth=self.headers.get_all("Authorization",[])
@@ -281,11 +291,12 @@ def main():
     parser.add_argument("--hostname",required=True)
     parser.add_argument("--upstream-port",type=int,default=8766)
     parser.add_argument("--port",type=int,default=8767)
+    parser.add_argument("--voicemail",action="store_true",help="Only asynchronous message intake; requires matching upstream")
     args=parser.parse_args()
     if args.port==args.upstream_port:
         parser.error("Gateway and studio ports must differ")
     gateway=Gateway(args.hostname,args.upstream_port,os.environ.get("NIGHT_SIGNAL_PILOT_KEY"),
-                    os.environ.get("NIGHT_SIGNAL_CALLER_INVITE"))
+                    os.environ.get("NIGHT_SIGNAL_CALLER_INVITE"),voicemail=args.voicemail)
     with Server(gateway,args.port) as server:
         print(f"Listener pilot origin: 127.0.0.1:{server.server_port}; expected HTTPS host {gateway.hostname}",flush=True)
         try:
