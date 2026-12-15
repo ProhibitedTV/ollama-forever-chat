@@ -1,0 +1,95 @@
+import json
+from pathlib import Path
+import struct
+from tempfile import TemporaryDirectory
+from types import SimpleNamespace
+import unittest
+
+from visual.run_environment_review import (CAMERAS, build_steps, digest, execute)
+
+
+class EnvironmentReviewTests(unittest.TestCase):
+    def setUp(self):
+        temp=TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root=Path(temp.name)
+        self.source=self.root/"source studio.blend"
+        self.source.write_bytes(b"synthetic source")
+        self.output=self.root/"review results"
+        self.commands=[]
+
+    def fake_runner(self,argv,**kwargs):
+        self.commands.append(argv)
+        source=Path(argv[3])
+        script=Path(argv[7]).name
+        args=argv[argv.index("--")+1:]
+        output=Path(args[args.index("--output")+1])
+        if script=="render_studio_review.py":
+            output.mkdir()
+            shots=[]
+            for cam in CAMERAS:
+                path=output/(cam+".png")
+                # Header-only fixture. This is not a rendered or decodable image.
+                path.write_bytes(b"\x89PNG\r\n\x1a\n"+struct.pack(">I",13)+b"IHDR"+struct.pack(">II",1920,1080))
+                shots.append({"camera":cam,"path":path.name,"sha256":digest(path),"matrix":[[1,0],[0,1]]})
+            (output/"review.json").write_text(json.dumps({
+                "schema":1,"source_sha256":digest(source),"resolution":[1920,1080],
+                "frame":1,"engine":"CYCLES","cycles_samples":32,"exposure":0,
+                "view_transform":"AgX","blender":"fixture","shots":shots}))
+        else:
+            output.write_bytes(script.encode())
+            if "--report" in args:
+                Path(args[args.index("--report")+1]).write_text("{}")
+        return SimpleNamespace(returncode=0)
+
+    def test_plan_uses_optional_stages_and_preserves_paths(self):
+        steps,final=build_steps("Blender.exe",self.source,self.output,optics=True,glass=True)
+        self.assertEqual(len(steps),7)
+        self.assertEqual(final.name,"05_photographic.blend")
+        self.assertIn("--glass",steps[1][1])
+        self.assertEqual(steps[-2][1][3],str(self.source))
+        self.assertEqual(steps[-1][1][3],str(final))
+        self.assertIn("--disable-autoexec",steps[0][1])
+
+    def test_success(self):
+        report=execute("blender",self.source,self.output,runner=self.fake_runner)
+        self.assertEqual(len(self.commands),6)
+        self.assertTrue((self.output/"completed.json").exists())
+        self.assertEqual(report["visual_acceptance"],"pending human inspection")
+        self.assertEqual(self.source.read_bytes(),b"synthetic source")
+
+    def test_failed_stage_stops(self):
+        def runner(argv,**kwargs):
+            self.commands.append(argv)
+            return SimpleNamespace(returncode=1)
+        with self.assertRaises(RuntimeError):
+            execute("blender",self.source,self.output,runner=runner)
+        self.assertEqual(len(self.commands),1)
+        self.assertFalse((self.output/"completed.json").exists())
+        self.assertTrue((self.output/"01_midnight.log").exists())
+
+    def test_missing_outputs_stop(self):
+        with self.assertRaises(RuntimeError):
+            execute("blender",self.source,self.output,runner=lambda *a,**k:SimpleNamespace(returncode=0))
+        self.assertFalse((self.output/"completed.json").exists())
+
+    def test_changed_camera_rejected(self):
+        def runner(argv,**kwargs):
+            result=self.fake_runner(argv,**kwargs)
+            args=argv[argv.index("--")+1:]
+            output=Path(args[args.index("--output")+1])
+            if output.name=="review_after":
+                p=output/"review.json"
+                data=json.loads(p.read_text())
+                data["shots"][0]["matrix"]=[[2,0],[0,1]]
+                p.write_text(json.dumps(data))
+            return result
+        with self.assertRaises(ValueError):
+            execute("blender",self.source,self.output,runner=runner)
+        self.assertFalse((self.output/"completed.json").exists())
+
+    def test_existing_directory_refused(self):
+        self.output.mkdir()
+        with self.assertRaises(FileExistsError):
+            execute("blender",self.source,self.output,runner=self.fake_runner)
+        self.assertEqual(self.commands,[])
