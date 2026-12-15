@@ -2,7 +2,7 @@ from queue import Queue
 from threading import Event
 from types import SimpleNamespace
 import unittest
-from persistent_playout import BLOCK,Prepared,Pump,ReferenceWriter,OutputPresentation,Producer
+from persistent_playout import BLOCK,Prepared,Pump,ReferenceWriter,OutputPresentation,Producer,run_output
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import wave
@@ -162,3 +162,60 @@ class PersistentPumpTests(unittest.TestCase):
             self.assertEqual(d["retries"],2)
             self.assertFalse(p.publish_once())
             self.assertTrue(read(path,now=datetime.fromisoformat(d["updated_at"])+timedelta(seconds=6))["stale"])
+
+
+    def test_failed_write_rolls_back_source_cursors(self):
+        item=Prepared(None,b"\x02\x00\x02\x00"*10,Event())
+        self.queue.put(item)
+        def fail(_):raise OSError("device")
+        with self.assertRaises(OSError):self.pump.step(fail)
+        self.assertEqual(self.pump.pos,0)
+        self.assertEqual(self.pump.reserve_pos,0)
+        self.assertEqual(self.pump.reserve_frames,0)
+        self.assertEqual(self.pump.frames,0)
+        self.assertFalse(item.done.is_set())
+        self.pump.step(self.write)
+        self.assertEqual(self.output[0],item.pcm+self.reserve[:(BLOCK-10)*4])
+        self.assertTrue(item.done.is_set())
+
+    def test_reconnect_replays_interrupted_event(self):
+        from contextlib import contextmanager
+        item=Prepared(None,b"\x02\x00\x02\x00"*(2*BLOCK),Event())
+        self.queue.put(item)
+        opens=[];waits=[]
+        @contextmanager
+        def open_stream():
+            opens.append(1)
+            if len(opens)==1:
+                def write(raw):
+                    if self.output:raise OSError("disconnected")
+                    return self.write(raw)
+            else:write=self.write
+            yield SimpleNamespace(write=write)
+        run_output(self.pump,open_stream,3*BLOCK,OSError,wait=waits.append)
+        self.assertEqual(len(opens),2)
+        self.assertEqual(waits,[1])
+        self.assertTrue(item.done.is_set())
+        self.assertEqual(self.pump.report()["device_errors"],1)
+        self.assertEqual(self.pump.report()["replayed_frames"],BLOCK)
+        self.assertEqual(b"".join(self.output),item.pcm[:BLOCK*4]+item.pcm)
+
+    def test_reconnect_budget_exhausted(self):
+        opens=[];waits=[]
+        def fail():
+            opens.append(1)
+            raise OSError("device unavailable")
+        with self.assertRaises(OSError):
+            run_output(self.pump,fail,BLOCK,OSError,wait=waits.append,max_reconnects=2)
+        self.assertEqual(len(opens),3)
+        self.assertEqual(waits,[1,2])
+        self.assertEqual(self.pump.frames,0)
+
+    def test_identity_mismatch_never_retries(self):
+        opens=[]
+        def fail():
+            opens.append(1)
+            raise ValueError("device identity mismatch")
+        with self.assertRaises(ValueError):
+            run_output(self.pump,fail,BLOCK,OSError,wait=lambda _:None)
+        self.assertEqual(len(opens),1)
