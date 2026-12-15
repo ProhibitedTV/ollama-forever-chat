@@ -35,6 +35,8 @@ class EnvironmentReviewTests(unittest.TestCase):
             (output/"review.json").write_text(json.dumps({
                 "schema":1,"source_sha256":digest(source),"resolution":[1920,1080],
                 "frame":1,"engine":"CYCLES","cycles_samples":32,"exposure":0,
+                "cycles_device":{"backend":args[args.index("--cycles-device")+1],
+                    "devices":["fixture GPU"] if args[args.index("--cycles-device")+1]!="CPU" else []},
                 "view_transform":"AgX","blender":"fixture","shots":shots,
                 **({"neon":{"intensity":.72}} if source.name=="06_neon.blend" else {})}))
         elif script=="audit_scene_integrity.py":
@@ -65,6 +67,26 @@ class EnvironmentReviewTests(unittest.TestCase):
         self.assertTrue((self.output/"completed.json").exists())
         self.assertEqual(report["visual_acceptance"],"pending human inspection")
         self.assertEqual(self.source.read_bytes(),b"synthetic source")
+
+    def test_optix_review(self):
+        result=execute("blender",self.source,self.output,cycles_device="OPTIX",runner=self.fake_runner)
+        self.assertEqual(result["review_settings"]["cycles_device"],"OPTIX")
+        self.assertIn("OPTIX",self.commands[-1])
+
+    def test_gpu_fallback_rejected(self):
+        def runner(argv,**kwargs):
+            result=self.fake_runner(argv,**kwargs)
+            args=argv[argv.index("--")+1:]
+            output=Path(args[args.index("--output")+1])
+            if output.name=="review_after":
+                p=output/"review.json"
+                data=json.loads(p.read_text())
+                data["cycles_device"]={"backend":"CPU","devices":[]}
+                p.write_text(json.dumps(data))
+            return result
+        with self.assertRaises(ValueError):
+            execute("blender",self.source,self.output,cycles_device="OPTIX",runner=runner)
+        self.assertFalse((self.output/"completed.json").exists())
 
     def test_no_neon(self):
         report=execute("blender",self.source,self.output,neon_intensity=None,runner=self.fake_runner)

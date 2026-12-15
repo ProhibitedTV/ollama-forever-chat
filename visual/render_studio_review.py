@@ -18,6 +18,7 @@ def main():
     p.add_argument("--engine",choices=("CYCLES","BLENDER_EEVEE_NEXT"),default="CYCLES")
     p.add_argument("--scale",type=int,choices=(50,100),default=100)
     p.add_argument("--samples",type=int,default=32)
+    p.add_argument("--cycles-device",choices=("CPU","OPTIX","CUDA"),default="CPU")
     a=p.parse_args(sys.argv[sys.argv.index("--")+1:] if "--" in sys.argv else [])
     if not bpy.data.filepath or not 1<=a.samples<=256:
         raise ValueError("Open saved blend and use 1-256 samples")
@@ -33,8 +34,15 @@ def main():
     for marker in list(scene.timeline_markers):
         scene.timeline_markers.remove(marker)
     scene.render.engine=a.engine
+    device_report=None
     if a.engine=="CYCLES":
+        sys.path.insert(0,str(Path(__file__).resolve().parent))
+        from cycles_device import configure
+        preferences=bpy.context.preferences.addons["cycles"].preferences
+        device_report=configure(scene,preferences,a.cycles_device)
         scene.cycles.samples=a.samples
+    elif a.cycles_device!="CPU":
+        raise ValueError("Cycles device options apply only to Cycles")
     scene.render.resolution_x=1920
     scene.render.resolution_y=1080
     scene.render.resolution_percentage=a.scale
@@ -47,6 +55,7 @@ def main():
             "engine":a.engine,"blender":bpy.app.version_string,"frame":a.frame,
             "resolution":[1920*a.scale//100,1080*a.scale//100],
             "cycles_samples":a.samples if a.engine=="CYCLES" else None,
+            "cycles_device":device_report,
             "exposure":scene.view_settings.exposure,"view_transform":scene.view_settings.view_transform,
             "shots":[]}
     if scene.get("neon_branding_version") == 1:

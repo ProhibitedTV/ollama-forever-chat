@@ -14,8 +14,10 @@ from time import monotonic
 
 if __package__:
     from .compare_scene_integrity import compare
+    from .cycles_device import valid_evidence
 else:
     from compare_scene_integrity import compare
+    from cycles_device import valid_evidence
 
 HERE = Path(__file__).resolve().parent
 CAMERAS = ("CAM_WIDE", "CAM_ELIAS", "CAM_GRANT", "CAM_BREAK")
@@ -34,7 +36,7 @@ def command(blender, source, script, args):
 
 def build_steps(blender, source, root, *, photos=None, materials=None, optics=False,
                 glass=False, neon_intensity=.72, frame=1, engine="CYCLES", scale=100, samples=32,
-                rig_roots=(), require_rigs=False, audit_frames=()):
+                rig_roots=(), require_rigs=False, audit_frames=(), cycles_device="CPU"):
     """Return ordered commands and required outputs. Keep source paths absolute."""
     steps=[]
     current=source
@@ -81,7 +83,8 @@ def build_steps(blender, source, root, *, photos=None, materials=None, optics=Fa
     if audit_enabled:
         report=root/"integrity_after.json"
         add("integrity_after","audit_scene_integrity.py",["--output",report]+audit_args,[report])
-    settings=["--frame",frame,"--engine",engine,"--scale",scale,"--samples",samples]
+    settings=["--frame",frame,"--engine",engine,"--scale",scale,"--samples",samples,
+              "--cycles-device",cycles_device]
     for name,blend in (("review_before",source),("review_after",final)):
         folder=root/name
         outputs=[folder/"review.json"]+[folder/(c+".png") for c in CAMERAS]
@@ -99,13 +102,15 @@ def png_dimensions(path):
     return list(struct.unpack(">II",header[16:24]))
 
 
-def verify_review(folder, source, *, frame, engine, scale, samples):
+def verify_review(folder, source, *, frame, engine, scale, samples, cycles_device="CPU"):
     data=json.loads((folder/"review.json").read_text(encoding="utf-8"))
     dims=[1920*scale//100,1080*scale//100]
     if (data.get("schema")!=1 or data.get("source_sha256")!=digest(source)
             or data.get("resolution")!=dims or data.get("frame")!=frame
             or data.get("engine")!=engine or (engine=="CYCLES" and data.get("cycles_samples")!=samples)):
         raise ValueError("Review metadata mismatch: "+str(folder))
+    if engine=="CYCLES" and not valid_evidence(data.get("cycles_device"),cycles_device):
+        raise ValueError("Missing or mismatched Cycles device evidence")
     shots=data.get("shots")
     if not isinstance(shots,list) or [s.get("camera") for s in shots]!=list(CAMERAS):
         raise ValueError("Missing or reordered camera review")
@@ -118,7 +123,7 @@ def verify_review(folder, source, *, frame, engine, scale, samples):
 
 
 def compare_reviews(before,after):
-    for key in ("engine","frame","resolution","cycles_samples","exposure","view_transform","blender"):
+    for key in ("engine","frame","resolution","cycles_samples","cycles_device","exposure","view_transform","blender"):
         if before.get(key)!=after.get(key):
             raise ValueError("A/B setting mismatch: "+key)
     for a,b in zip(before["shots"],after["shots"]):
@@ -128,20 +133,23 @@ def compare_reviews(before,after):
 
 def execute(blender,source,root,*,photos=None,materials=None,optics=False,
             glass=False,neon_intensity=.72,frame=1,engine="CYCLES",scale=100,samples=32,
-            timeout=1800,runner=subprocess.run,rig_roots=(),require_rigs=False,audit_frames=()):
+            timeout=1800,runner=subprocess.run,rig_roots=(),require_rigs=False,audit_frames=(),cycles_device="CPU"):
     source=Path(source).resolve(strict=True)
     root=Path(root).resolve()
     if source.suffix.lower()!=".blend" or not source.is_file():
         raise ValueError("Expected original saved .blend")
     if engine not in ("CYCLES","BLENDER_EEVEE_NEXT") or scale not in (50,100) or not 1<=samples<=256 or not 1<=timeout<=7200:
         raise ValueError("Unsupported review settings")
+    if cycles_device not in ("CPU","OPTIX","CUDA") or (engine!="CYCLES" and cycles_device!="CPU"):
+        raise ValueError("Unsupported Cycles backend for review engine")
     if photos:
         photos=Path(photos).resolve(strict=True)
     if materials:
         materials=Path(materials).resolve(strict=True)
     steps,final=build_steps(blender,source,root,photos=photos,materials=materials,
                             optics=optics,glass=glass,neon_intensity=neon_intensity,frame=frame,engine=engine,
-                            scale=scale,samples=samples,rig_roots=rig_roots,require_rigs=require_rigs,audit_frames=audit_frames)
+                            scale=scale,samples=samples,rig_roots=rig_roots,require_rigs=require_rigs,audit_frames=audit_frames,
+                            cycles_device=cycles_device)
     source_hash=digest(source)
     root.mkdir(parents=True,exist_ok=False)
     records=[]
@@ -171,7 +179,7 @@ def execute(blender,source,root,*,photos=None,materials=None,optics=False,
                 raise ValueError("Character integrity failed: "+"; ".join(failures))
             integrity={"passed":True,"require_rigs":require_rigs,
                        "before":"integrity_before.json","after":"integrity_after.json"}
-    settings={"frame":frame,"engine":engine,"scale":scale,"samples":samples}
+    settings={"frame":frame,"engine":engine,"scale":scale,"samples":samples,"cycles_device":cycles_device}
     before=verify_review(root/"review_before",source,**settings)
     after=verify_review(root/"review_after",final,**settings)
     compare_reviews(before,after)
@@ -211,6 +219,7 @@ def main():
     p.add_argument("--engine",choices=("CYCLES","BLENDER_EEVEE_NEXT"),default="CYCLES")
     p.add_argument("--scale",type=int,choices=(50,100),default=100)
     p.add_argument("--samples",type=int,default=32)
+    p.add_argument("--cycles-device",choices=("CPU","OPTIX","CUDA"),default="CPU")
     p.add_argument("--timeout",type=int,default=1800,help="Per-stage timeout in seconds")
     a=p.parse_args()
     blender=shutil.which(a.blender)
@@ -220,7 +229,8 @@ def main():
                    optics=a.optics,glass=a.glass,neon_intensity=None if a.no_neon else a.neon_intensity,
                    frame=a.frame,engine=a.engine,
                    scale=a.scale,samples=a.samples,timeout=a.timeout,
-                   rig_roots=a.rig_root,require_rigs=a.require_rigs,audit_frames=a.audit_frame)
+                   rig_roots=a.rig_root,require_rigs=a.require_rigs,audit_frames=a.audit_frame,
+                   cycles_device=a.cycles_device)
     print(json.dumps(result,indent=2))
 
 
