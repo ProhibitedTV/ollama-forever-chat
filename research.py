@@ -11,8 +11,9 @@ from urllib.parse import urlsplit,urlunsplit
 from autonomous_calls import clean
 
 HOSTS={"science.nasa.gov","www.nasa.gov","www.jpl.nasa.gov","cneos.jpl.nasa.gov",
-       "www.archives.gov","www.usgs.gov","guides.loc.gov","www.loc.gov","mufon.com"}
+       "www.archives.gov","www.usgs.gov","guides.loc.gov","www.loc.gov","mufon.com","www.coasttocoastam.com","www.cia.gov","blogs.loc.gov"}
 MAX_BRIEFS=10000
+MYSTERY_CATEGORIES=("Reported case","Time anomalies","Cryptids","Hauntings and EVP","Mysterious places","Consciousness","Psychic phenomena","Secret projects","Ancient mysteries","Strange signals")
 SCHEMA="""
 CREATE TABLE IF NOT EXISTS research_briefs(
     session_id TEXT NOT NULL REFERENCES sessions(id), id TEXT NOT NULL,
@@ -82,6 +83,30 @@ STARTERS=(
           "A MUFON photo analyst examined apparent symbols in a viral green orb image and reported that camera processing and compression better explained the pattern than communication. Only compressed social media footage was available. Lead with the eerie apparent message, then explore the investigation and its limits.","Reported case","2026-02-13"),
     Brief("Are the strangest UFO mysteries beneath the ocean?","MUFON public editorial","https://mufon.com/2026/11/22/the-briefing-room-with-richard-beckwith-nhi-hiding-in-the-abyss/",
           "A November 2026 MUFON Briefing Room announcement explores speculative links between unidentified submerged objects and deep ocean anomalies. This is a discussion premise, not evidence of hidden bases or nonhuman technology. Explore the largely unseen ocean and what observations might distinguish an unusual craft from natural or human activity.","Reported case","2026-11-22"),
+    Brief("The bottomless hole that captivated overnight radio","Coast to Coast AM archive","https://www.coasttocoastam.com/alternate/amp/article/art-bell-vault-the-return-of-mels-hole-operation-desert-strike/",
+          "The public episode guide describes the recurring story of Mel's Hole, a purported bottomless opening discussed by a caller. Its physical existence and extraordinary properties are not established by that guide. Explore the eerie prospect of a hole with no measurable bottom, why the tale endured, and how a real survey would distinguish a natural shaft from a legend.","Mysterious places"),
+    Brief("Shadow beings at the edge of perception","Coast to Coast AM archive","https://www.coasttocoastam.com/alternate/amp/article/art-bell-vault-exploring-shadow-beings-time-travelin-with-art/",
+          "A public archive listing pairs a discussion of shadow beings with time travel. Explore the reported phenomenon of figures glimpsed in darkness and the emotional impact of such experiences. Consider perception and sleep-related possibilities without diagnosing a witness or pretending that a paranormal cause has been demonstrated.","Hauntings and EVP"),
+    Brief("Would you call a radio station from the future?","Coast to Coast AM archive","https://www.coasttocoastam.com/article/art-bell-vault-unforgettable-open-lines/",
+          "The archive describes a 1997 broadcast with special phone lines for alleged time-machine owners and Men in Black. Discuss the imaginative premise of a caller from another era, what a verifiable prediction would require, and how listeners might distinguish a story from evidence. Invite real submissions without inventing a caller.","Time anomalies"),
+    Brief("Something in the woods: the Sasquatch encounter","Coast to Coast AM archive","https://www.coasttocoastam.com/alternate/amp/article/art-bell-vault-creatures/",
+          "A public guide to a December 2001 interview describes a Bigfoot investigator's claimed encounter with an ape-like creature and subsequent expeditions. The account is testimony, not confirmation of a species. Discuss the atmosphere of remote forests, potential evidence such as tracks or DNA, and why sightings remain compelling.","Cryptids"),
+    Brief("The government really did investigate psychic spying","CIA public history","https://www.cia.gov/stories/story/ask-molly-did-cia-really-study-psychic-powers/",
+          "The CIA's public history describes STARGATE, a government investigation of remote viewing. Its account says the phenomenon was assessed as too inconsistent for practical intelligence use. Discuss what made the project intriguing, how a blinded test might work, and why funding an investigation does not establish psychic ability.","Psychic phenomena"),
+    Brief("The mystery ranch and the secret airfield","Coast to Coast AM archive","https://www.coasttocoastam.com/alternate/amp/article/art-bell-vault-skinwalker-ranch-area-51-archetypal-astrology/",
+          "The archive describes a broadcast concerning Skinwalker Ranch and Area 51, reflecting the show's fascination with anomalous reports and secrecy. Discuss how restricted access and stories can amplify a mystery. Do not invent classified programs or claim supernatural events at either place are established; no trespassing advice.","Secret projects"),
+    Brief("What happens when consciousness seems to leave the body?","Coast to Coast AM archive","https://www.coasttocoastam.com/alternate/amp/article/art-bell-vault-near-death-phenomena-open-lines/",
+          "The public archive identifies a discussion of near-death phenomena. Explore why accounts of perceived separation from the body and changes in awareness raise profound questions for listeners. Discuss experiences respectfully without presenting them as proof of an afterlife or recommending anyone seek a dangerous experience.","Consciousness"),
+    Brief("The Florida swamp creature and the photograph","Coast to Coast AM archive","https://www.coasttocoastam.com/alternate/amp/article/art-bell-vault-nids-florida-swamp-ape-hopi-prophecy/",
+          "The episode guide describes a cryptozoologist discussing a then-new photograph claimed by some to depict a Bigfoot-like Florida creature. The guide does not authenticate the photograph. Explore the appeal of a strange creature in dense wetlands and what original images and independent observations could establish.","Cryptids"),
+    Brief("What could be hidden under the ocean?","Coast to Coast AM archive","https://www.coasttocoastam.com/article/art-bell-vault-ancient-underwater-mysteries-search-for-et-signals/",
+          "The public listing pairs ancient underwater mysteries with the search for extraterrestrial signals. Discuss the fascination of submerged landscapes and lost settlements as separate questions from extraterrestrial life. Do not invent an archaeological discovery or claim evidence of a lost advanced civilization.","Ancient mysteries"),
+    Brief("Voices of the unexplained: can a recording capture a ghost?","Coast to Coast AM archive","https://www.coasttocoastam.com/art-bell/",
+          "The official archive includes a 2002 episode featuring investigators presenting recordings they interpreted as electronic voice phenomena. Discuss the unsettling experience of hearing apparent words in static, the importance of blind listening and original recordings, and the difference between an interpretation and evidence. Do not invent audio or replay copyrighted recordings.","Hauntings and EVP"),
+    Brief("The alleged expedition into a hollow world","Coast to Coast AM archive","https://www.coasttocoastam.com/alternate/amp/article/art-bell-vault-space-hotel-expedition-hollow-earth/",
+          "A public episode description recounts a guest's proposed journey into a purported hidden realm beneath Earth's surface. This is an extraordinary claim, not established geography. Discuss underground folklore, known caves, the appeal of an undiscovered world, and how geological evidence bears on the idea.","Mysterious places"),
+    Brief("Bigfoot stories in the national folklore archive","Library of Congress","https://blogs.loc.gov/folklife/2024/05/on-the-trail-of-bigfoot-in-the-library-of-congress/",
+          "The American Folklife Center documents the cultural history of Bigfoot reports and related legendary creatures. Explore how local stories spread through communities and how a folklore archive preserves testimony without establishing that the creature exists.","Cryptids"),
 )
 
 
@@ -114,7 +139,9 @@ def assign(db,session,segment,fallback,*,boundary):
         chosen=db.execute("""SELECT b.id,b.payload FROM research_briefs b
             WHERE b.session_id=? AND NOT EXISTS(SELECT 1 FROM research_segments s
                 WHERE s.session_id=b.session_id AND s.brief_id=b.id)
-            ORDER BY CASE WHEN (json_extract(b.payload,'$.category')='Reported case')=? THEN 0 ELSE 1 END, b.rowid LIMIT 1""",(session,int(segment%3!=2))).fetchone()
+            ORDER BY CASE WHEN (json_extract(b.payload,'$.category') IN
+              ('Reported case','Time anomalies','Cryptids','Hauntings and EVP','Mysterious places','Consciousness','Psychic phenomena','Secret projects','Ancient mysteries','Strange signals'))=? THEN 0 ELSE 1 END,
+              b.rowid LIMIT 1""",(session,int(segment%3!=2))).fetchone()
     brief=Brief(**json.loads(chosen[1])) if chosen else None
     topic=brief.title if brief else fallback
     db.execute("INSERT INTO research_segments VALUES(?,?,?,?)",

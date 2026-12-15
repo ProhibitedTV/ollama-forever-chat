@@ -106,3 +106,22 @@ class ResearchTests(unittest.TestCase):
         self.assertIn("MUFON public editorial",prompts[0][1]["content"])
         self.assertIn("MUFON public editorial",prompts[2][1]["content"])
         self.assertIn("NASA Science",prompts[4][1]["content"])
+
+    def test_expanded_archive_topics_and_storytelling(self):
+        from research import MYSTERY_CATEGORIES
+        from durable_chat import structured_messages
+        topics={b.category for b in STARTERS}
+        self.assertTrue({"Cryptids","Time anomalies","Hauntings and EVP","Psychic phenomena","Consciousness","Secret projects","Ancient mysteries","Mysterious places"}<=topics)
+        current,_=self.store.snapshot(self.session)
+        brief=next(b for b in STARTERS if b.category=="Time anomalies")
+        messages=structured_messages(current,[],research=(brief.title,brief))
+        self.assertIn("intimate overnight mystery radio",messages[0]["content"])
+        self.assertIn("Never fabricate a witness, live call",messages[0]["content"])
+        self.assertNotIn(brief.evidence,messages[0]["content"])
+        self.assertIn(brief.evidence,messages[1]["content"])
+        with self.store.connect() as db:
+            from research import seed,assign
+            seed(db,self.session)
+            chosen=[assign(db,self.session,n,"fallback",boundary=True)[1] for n in range(len(STARTERS))]
+        self.assertEqual(len({b.id for b in chosen}),len(STARTERS))
+        self.assertIn("Time anomalies",{b.category for b in chosen[:15]})

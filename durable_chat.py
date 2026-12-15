@@ -36,6 +36,17 @@ def structured_messages(session, history, max_chars=12000, research=None):
                     'Paraphrase rather than quote, identify the source naturally, distinguish fact from speculation, do not invent case details, '
                     'do not claim personal experience or treat unexplained as proof. Do not read URLs aloud. '
                     'Keep each turn to 20–50 spoken words. The research data appears in the user message.')
+                from research import MYSTERY_CATEGORIES
+                if brief.category in MYSTERY_CATEGORIES:
+                    phase=offset/max(1,program.turns_per_topic-1)
+                    beat=("Start with the eerie premise and a concrete question; welcome listeners into the mystery." if offset==0 else
+                          "Leave a memorable unanswered question or a thoughtful conclusion; invite genuine listener stories without inventing callers." if offset==program.turns_per_topic-1 else
+                          "Develop the reported experience or odd detail; respond to the other host rather than reciting a lecture." if phase<.6 else
+                          "Consider competing explanations and an interesting hypothetical, clearly identified as such.")
+                    instructions += (" Make this intimate overnight mystery radio, not a classroom lesson. "+beat+
+                        " Use suspense, natural conversational reactions and one question at a time. Never fabricate a witness, live call, recording or personal memory. "
+                        "Attribute public episode descriptions as descriptions of claims, not independently confirmed events. "
+                        "Do not impersonate real broadcasters or quote their show. Keep original host identities.")
                 if brief.report_source:
                     instructions += (" This is late-night mystery radio: lead with the strange hook, build atmosphere without fabricating details, "
                         "explore open questions and imaginative what-if scenarios clearly marked as speculation. Elias invites possibilities; "
