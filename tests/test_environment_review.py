@@ -203,3 +203,15 @@ class EnvironmentReviewTests(unittest.TestCase):
         self.assertTrue(all(s.fader_y>-.642 for s in channels))
         self.assertEqual(sum(s.master for s in channels),2)
         self.assertEqual(len(connector_centers()),9)
+
+
+    def test_tape_and_patch_routes_fit_original_prop(self):
+        from visual.studio_tape_layout import patch_routes,tape_route,validate
+        from visual.studio_console_layout import connector_centers
+        validate()
+        self.assertEqual(len(patch_routes()),3)
+        for route in patch_routes():
+            self.assertIn(route[0][0],connector_centers())
+            self.assertTrue(all(p[1]<=-1.05 for p in route))
+            self.assertLess(route[-1][2],.94)
+        self.assertEqual(len(tape_route()),6)
