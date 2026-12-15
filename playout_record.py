@@ -85,7 +85,7 @@ def source_for(journal, event):
     return event.cue.path, round(event.cue.duration_seconds * RATE), {}
 
 
-def encode(source, target, ffmpeg):
+def encode(source, target, ffmpeg, *, timeout=900):
     subprocess.run([ffmpeg, "-nostdin", "-v", "error", "-xerror", "-n",
                     "-protocol_whitelist", "file", "-f", source.suffix.lower()[1:],
                     "-i", str(source), "-map", "0:a:0", "-vn", "-sn", "-dn",
@@ -93,7 +93,7 @@ def encode(source, target, ffmpeg):
                            "alimiter=limit=0.89125:level=0:latency=1",
                     "-t", "601", "-ar", str(RATE), "-ac", "2",
                     "-c:a", "pcm_s16le", "-f", "wav", str(target)],
-                   check=True, stdin=subprocess.DEVNULL, timeout=900)
+                   check=True, stdin=subprocess.DEVNULL, timeout=timeout)
 
 
 def record_event(journal, event, output, *, ffmpeg="ffmpeg", encoder=None):
