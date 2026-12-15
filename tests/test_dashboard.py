@@ -7,7 +7,7 @@ import unittest
 import wave
 
 from audio_mastering import GAP_FRAMES, SAMPLE_RATE
-from dashboard import Dashboard, Server
+from dashboard import Dashboard, Server, TailnetAccess
 from session_store import SessionStore
 
 
@@ -89,6 +89,28 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(self.get("/", {"Host": "evil.test"})[0], 403)
         self.assertEqual(self.get("/", {"Origin": "https://evil.test"})[0], 403)
         self.assertEqual(self.get("/", {"Sec-Fetch-Site": "cross-site"})[0], 403)
+
+    def test_tailnet_requires_exact_identity_for_all_routes(self):
+        self.server.tailnet = TailnetAccess("https://anubis.example.ts.net", ["owner@example.test"])
+        trusted = {"Host":"anubis.example.ts.net","Tailscale-User-Login":"owner@example.test"}
+        for path in ("/","/app.js","/api/status/0","/api/audio/0"):
+            self.assertEqual(self.get(path,trusted)[0],200)
+            self.assertEqual(self.get(path,{"Host":"anubis.example.ts.net"})[0],403)
+            self.assertEqual(self.get(path,{**trusted,"Tailscale-User-Login":"other@example.test"})[0],403)
+        self.assertEqual(self.get("/")[0],403)
+        self.assertEqual(self.get("/",{**trusted,"Origin":"https://wrong.example.ts.net"})[0],403)
+        self.assertEqual(self.get("/",{**trusted,"Sec-Fetch-Site":"cross-site"})[0],403)
+        self.assertEqual(self.get("/",{**trusted,"Host":f"127.0.0.1:{self.server.server_port}"})[0],200)
+
+    def test_tailnet_config_validation(self):
+        for origin in ("http://anubis.example.ts.net","https://example.com",
+                       "https://anubis.example.ts.net/path","https://user@anubis.example.ts.net"):
+            with self.assertRaises(ValueError):
+                TailnetAccess(origin,["owner@example.test"])
+        with self.assertRaises(ValueError):
+            TailnetAccess("https://anubis.example.ts.net",[])
+        self.assertEqual(TailnetAccess("https://anubis.example.ts.net:8443",
+                                      ["owner@example.test"]).authority,"anubis.example.ts.net:8443")
 
     def test_path_traversal_not_served(self):
         for path in ("/../db", "/api/audio/../../db", "/api/audio/0000000000000", "/api/status/0?x=y"):

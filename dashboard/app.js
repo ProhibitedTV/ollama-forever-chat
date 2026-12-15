@@ -107,9 +107,17 @@ el("play").addEventListener("click", () => {
 });
 el("pause").addEventListener("click", () => stop("Paused — restart replays the current turn"));
 controls();
-(async () => {
+let passiveBusy = false;
+async function monitor() {
+  if (running || passiveBusy || document.hidden) return;
+  passiveBusy = true;
+  const generation = epoch;
   try {
-    const data = await (await get("/api/status/0")).json();
-    if (!running) { show(data); status("Ready — select Start playback"); }
-  } catch (error) { if (!running) status(error.message); }
-})();
+    const data = await (await get("/api/status/" + cursor, AbortSignal.timeout(5000))).json();
+    if (!running && generation === epoch) { show(data); status("Monitoring · select Start playback to listen"); }
+  } catch (error) { if (!running && generation === epoch) status(error.message); }
+  finally { passiveBusy = false; }
+}
+monitor();
+setInterval(monitor, 3000);
+document.addEventListener("visibilitychange", monitor);

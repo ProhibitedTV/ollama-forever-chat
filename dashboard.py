@@ -1,4 +1,4 @@
-"""Read-only, loopback-only dashboard for one local conversation session."""
+"""Read-only dashboard: loopback by default, optional identity-gated Tailscale Serve."""
 import argparse
 from contextlib import closing
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -85,10 +85,44 @@ class Dashboard:
         return out.getvalue()
 
 
+class TailnetAccess:
+    """Trust identity headers only from a local Tailscale Serve reverse proxy.
+
+    A local process can forge headers; the host itself must be trusted.
+    Never proxy this backend through Funnel or another reverse proxy.
+    """
+    def __init__(self, origin, logins):
+        url = urlsplit(origin)
+        if (url.scheme != "https" or not url.hostname
+                or not re.fullmatch(r"[a-z0-9-]+(?:\.[a-z0-9-]+)+\.ts\.net", url.hostname)
+                or url.username is not None or url.password is not None
+                or url.path or url.query or url.fragment
+                or url.netloc != url.hostname + (f":{url.port}" if url.port else "")):
+            raise ValueError("Supply exact HTTPS .ts.net origin, without a trailing slash")
+        if not logins or any(not isinstance(login,str) or not 1<=len(login)<=254
+                or not login.isascii() or not re.fullmatch(r"[^\s@]+@[^\s@]+",login) for login in logins):
+            raise ValueError("Explicit Tailscale user login allowlist required")
+        self.origin = origin
+        self.authority = url.netloc
+        self.logins = frozenset(logins)
+
+    def permits(self, headers, port):
+        hosts = headers.get_all("Host", [])
+        origins = headers.get_all("Origin", [])
+        identities = headers.get_all("Tailscale-User-Login", [])
+        # Some proxy versions preserve the external Host; others rewrite it.
+        allowed = {self.authority, f"127.0.0.1:{port}", f"localhost:{port}"}
+        return (len(hosts)==1 and hosts[0] in allowed
+                and (not origins or origins == [self.origin])
+                and headers.get("Sec-Fetch-Site") != "cross-site"
+                and len(identities)==1 and identities[0] in self.logins)
+
+
 class Server(ThreadingHTTPServer):
     daemon_threads = True
-    def __init__(self, dashboard, port):
+    def __init__(self, dashboard, port, tailnet=None):
         self.dashboard = dashboard
+        self.tailnet = tailnet
         super().__init__(("127.0.0.1", port), Handler)
 
 
@@ -104,6 +138,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Cross-Origin-Resource-Policy", "same-origin")
         self.send_header("X-Frame-Options", "DENY")
+        self.send_header("Referrer-Policy", "no-referrer")
         self.send_header("Content-Security-Policy",
                          "default-src 'none'; script-src 'self'; style-src 'self'; "
                          "connect-src 'self'; media-src blob:; base-uri 'none'; frame-ancestors 'none'")
@@ -117,10 +152,12 @@ class Handler(BaseHTTPRequestHandler):
         port = self.server.server_port
         allowed = {f"127.0.0.1:{port}", f"localhost:{port}"}
         origin = self.headers.get("Origin")
-        if (self.headers.get("Host") not in allowed
-                or (origin is not None and origin not in {"http://" + h for h in allowed})
-                or self.headers.get("Sec-Fetch-Site") == "cross-site"):
-            self.json(403, {"error": "Local access only"})
+        local = (self.headers.get_all("Host", []) in [[h] for h in allowed]
+                 and self.headers.get_all("Origin", []) in [[], *[["http://" + h] for h in allowed]]
+                 and self.headers.get("Sec-Fetch-Site") != "cross-site")
+        permitted = self.server.tailnet.permits(self.headers, port) if self.server.tailnet else local
+        if not permitted:
+            self.json(403, {"error": "Dashboard access denied"})
             return
         try:
             path = urlsplit(self.path)
@@ -160,9 +197,19 @@ def main(argv=None):
     p.add_argument("--session", required=True)
     p.add_argument("--health", type=Path)
     p.add_argument("--port", type=int, default=8765)
+    p.add_argument("--tailscale-origin", help="Exact HTTPS .ts.net origin")
+    p.add_argument("--tailscale-login", action="append", help="Allowed Serve user login; repeat for additional users")
     args = p.parse_args(argv)
-    with Server(Dashboard(args.db, args.queue, args.session, args.health), args.port) as server:
-        print(f"Local dashboard: http://127.0.0.1:{server.server_port}", flush=True)
+    if bool(args.tailscale_origin) != bool(args.tailscale_login):
+        p.error("Tailscale origin and login allowlist must be supplied together")
+    try:
+        tailnet = TailnetAccess(args.tailscale_origin,args.tailscale_login) if args.tailscale_origin else None
+    except ValueError as exc:
+        p.error(str(exc))
+    with Server(Dashboard(args.db, args.queue, args.session, args.health), args.port, tailnet) as server:
+        print(f"Dashboard backend: 127.0.0.1:{server.server_port}", flush=True)
+        if tailnet:
+            print(f"Private Serve origin expected: {tailnet.origin}", flush=True)
         try:
             server.serve_forever()
         except KeyboardInterrupt:

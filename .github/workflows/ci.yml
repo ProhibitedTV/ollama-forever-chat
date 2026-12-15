@@ -32,4 +32,5 @@ jobs:
       - run: node --check call_console/mic.js
       - run: node --check call_console/capture-worklet.js
       - run: node --check listener_gateway/app.js
+      - run: node --check dashboard/app.js
       - run: node tests/test_caller_pcm.js
