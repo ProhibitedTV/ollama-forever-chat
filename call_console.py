@@ -23,7 +23,9 @@ class Console:
         self.room=room if room is not None else WaitingRoom()
         self.review=AudioReview(self.room)
         self.producer_key=token_urlsafe(32)
-        self.invite_key=token_urlsafe(32)
+        self.invite_key=os.environ.get("NIGHT_SIGNAL_CALLER_INVITE") or token_urlsafe(32)
+        if not 32<=len(self.invite_key)<=200 or not self.invite_key.isascii() or not all(c.isalnum() or c in "_-" for c in self.invite_key):
+            raise ValueError("Caller invitation must be 32–200 URL-safe ASCII characters")
         self.tokens={}
         self.auto=None
         self.worker=None
@@ -293,7 +295,8 @@ def main():
     with Server(console,a.port) as server:
         print(f"Private rehearsal: http://127.0.0.1:{server.server_port}",flush=True)
         print("Producer key:",console.producer_key,flush=True)
-        print("Caller invitation:",console.invite_key,flush=True)
+        if "NIGHT_SIGNAL_CALLER_INVITE" not in os.environ:
+            print("Caller invitation:",console.invite_key,flush=True)
         if console.worker:
             console.worker.start()
         try:

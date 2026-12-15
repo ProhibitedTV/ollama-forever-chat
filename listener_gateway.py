@@ -1,0 +1,228 @@
+"""Invitation-only listener gateway candidate; local origin behind a trusted HTTPS proxy."""
+import argparse
+import hashlib
+import hmac
+import http.client
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
+import os
+from pathlib import Path
+import re
+from threading import BoundedSemaphore, Lock
+from time import monotonic
+
+from caller_audio_review import MAX_WAV
+
+ROOT=Path(__file__).resolve().parent
+ROUTES={"/api/join","/api/mode","/api/caller/status","/api/caller/audio",
+        "/api/caller/return","/api/caller/hangup"}
+ASSETS={"/":(ROOT/"listener_gateway/index.html","text/html; charset=utf-8"),
+        "/app.js":(ROOT/"listener_gateway/app.js","application/javascript; charset=utf-8"),
+        **{"/"+name:(ROOT/"call_console"/name,"application/javascript; charset=utf-8")
+           for name in ("pcm.js","mic.js","capture-worklet.js")},
+        "/style.css":(ROOT/"call_console/style.css","text/css; charset=utf-8")}
+MAX_REPLY=60*24000*2+4096
+TOKEN=re.compile(r"[A-Za-z0-9_-]{32,200}")
+
+
+class RateLimits:
+    """Bounded per-token and aggregate fixed-window limits; never trust forwarded IP."""
+    def __init__(self,clock=monotonic):
+        self.clock=clock
+        self.lock=Lock()
+        self.buckets={}
+        self.window=None
+
+    def allow(self,path,key):
+        with self.lock:
+            window=int(self.clock()//60)
+            if window!=self.window:
+                self.window=window
+                self.buckets.clear()
+            group="join" if path=="/api/join" else "audio" if path=="/api/caller/audio" else "other"
+            global_key=("global",group)
+            limit={"join":24,"audio":36,"other":1800}[group]
+            if self.buckets.get(global_key,0)>=limit:
+                return False
+            token_key=(hashlib.sha256(key.encode()).digest(),group)
+            cap={"join":24,"audio":6,"other":120}[group]
+            if self.buckets.get(token_key,0)>=cap or (token_key not in self.buckets and len(self.buckets)>=512):
+                return False
+            self.buckets[global_key]=self.buckets.get(global_key,0)+1
+            self.buckets[token_key]=self.buckets.get(token_key,0)+1
+            return True
+
+
+class Gateway:
+    def __init__(self,hostname,upstream_port,pilot_key,upstream_key):
+        if not isinstance(hostname,str) or not re.fullmatch(r"[a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])?",hostname) or "." not in hostname:
+            raise ValueError("Explicit HTTPS hostname required")
+        if type(upstream_port) is not int or not 1<=upstream_port<=65535:
+            raise ValueError("Invalid local studio port")
+        if any(not isinstance(k,str) or not TOKEN.fullmatch(k) for k in (pilot_key,upstream_key)) or pilot_key==upstream_key:
+            raise ValueError("Separate random pilot and upstream invitation keys required")
+        self.hostname=hostname
+        self.origin="https://"+hostname
+        self.upstream_port=upstream_port
+        self.pilot_key=pilot_key
+        self.upstream_key=upstream_key
+        self.rates=RateLimits()
+
+    def forward(self,path,key,body,mime):
+        if path not in ROUTES:
+            return 404,b'{"error":"Not found"}',"application/json"
+        if path=="/api/mode":
+            return 200,b'{"autonomous":true}',"application/json"
+        if path=="/api/join":
+            if not hmac.compare_digest(key,self.pilot_key):
+                return 403,b'{"error":"Invitation required"}',"application/json"
+            key=self.upstream_key
+        elif not TOKEN.fullmatch(key):
+            return 403,b'{"error":"Caller authorization required"}',"application/json"
+        origin=f"http://127.0.0.1:{self.upstream_port}"
+        conn=http.client.HTTPConnection("127.0.0.1",self.upstream_port,timeout=6)
+        try:
+            # Fail closed if the configured studio is running its manual mode.
+            headers={"Origin":origin,"Content-Type":"application/json"}
+            conn.request("POST","/api/mode",b"{}",headers)
+            mode=conn.getresponse()
+            mode_body=mode.read(8193)
+            if mode.status!=200 or len(mode_body)>8192 or json.loads(mode_body)!={"autonomous":True}:
+                raise ValueError("Autonomous upstream unavailable")
+            conn.close()
+            conn.request("POST",path,body,{"Origin":origin,"Authorization":"Bearer "+key,
+                                           "Content-Type":mime})
+            response=conn.getresponse()
+            content_type=response.getheader("Content-Type")
+            if response.status!=200:
+                status=response.status if response.status in (400,403,404,429,503) else 503
+                return status,b'{"error":"Caller request refused or unavailable"}',"application/json"
+            if content_type=="audio/wav" and path=="/api/caller/return":
+                limit=MAX_REPLY
+            elif content_type=="application/json":
+                limit=8192
+            else:
+                raise ValueError("Unexpected upstream response")
+            result=response.read(limit+1)
+            if not result or len(result)>limit:
+                raise ValueError("Invalid upstream response size")
+            return 200,result,content_type
+        except (OSError,ValueError,http.client.HTTPException):
+            return 503,b'{"error":"Call service unavailable"}',"application/json"
+        finally:
+            conn.close()
+
+
+class Server(ThreadingHTTPServer):
+    daemon_threads=True
+    def __init__(self,gateway,port=8767):
+        self.gateway=gateway
+        self.slots=BoundedSemaphore(8)
+        super().__init__(("127.0.0.1",port),Handler)
+
+    def get_request(self):
+        sock,addr=super().get_request()
+        sock.settimeout(5)
+        return sock,addr
+
+    def process_request(self,request,address):
+        if not self.slots.acquire(blocking=False):
+            self.shutdown_request(request)
+            return
+        try:
+            super().process_request(request,address)
+        except BaseException:
+            self.slots.release()
+            raise
+
+    def process_request_thread(self,request,address):
+        try:
+            super().process_request_thread(request,address)
+        finally:
+            self.slots.release()
+
+
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self,*args):
+        pass
+
+    def permitted(self,post=False):
+        origin=self.headers.get("Origin")
+        return (self.headers.get_all("Host",[])==[self.server.gateway.hostname]
+                and self.headers.get("Sec-Fetch-Site")!="cross-site"
+                and (origin==self.server.gateway.origin if post or origin is not None else True))
+
+    def reply(self,status,body,mime="application/json"):
+        self.send_response(status)
+        self.send_header("Content-Type",mime)
+        self.send_header("Content-Length",str(len(body)))
+        self.send_header("Cache-Control","no-store")
+        self.send_header("X-Content-Type-Options","nosniff")
+        self.send_header("Referrer-Policy","no-referrer")
+        self.send_header("X-Frame-Options","DENY")
+        self.send_header("Cross-Origin-Resource-Policy","same-origin")
+        self.send_header("Permissions-Policy","microphone=(self), camera=(), geolocation=()")
+        self.send_header("Content-Security-Policy","default-src 'none'; script-src 'self'; worker-src 'self'; style-src 'self'; connect-src 'self'; media-src blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_GET(self):
+        if not self.permitted():
+            return self.reply(403,b'{"error":"Origin refused"}')
+        asset=ASSETS.get(self.path)
+        if not asset:
+            return self.reply(404,b'{"error":"Not found"}')
+        self.reply(200,asset[0].read_bytes(),asset[1])
+
+    def do_POST(self):
+        if not self.permitted(True):
+            return self.reply(403,b'{"error":"Origin refused"}')
+        if self.path not in ROUTES:
+            return self.reply(404,b'{"error":"Not found"}')
+        try:
+            auth=self.headers.get_all("Authorization",[])
+            key=auth[0][7:] if len(auth)==1 and auth[0].startswith("Bearer ") else ""
+            if self.path!="/api/mode" and not TOKEN.fullmatch(key):
+                return self.reply(403,b'{"error":"Authorization required"}')
+            if not self.server.gateway.rates.allow(self.path,key):
+                return self.reply(429,b'{"error":"Too many requests"}')
+            lengths=self.headers.get_all("Content-Length",[])
+            if self.headers.get("Transfer-Encoding") is not None or len(lengths)!=1 or not re.fullmatch(r"[0-9]{1,8}",lengths[0]):
+                raise ValueError()
+            size=int(lengths[0])
+            raw=self.path=="/api/caller/audio"
+            mime="audio/wav" if raw else "application/json"
+            if not 0<size<=(MAX_WAV if raw else 8192) or self.headers.get_content_type()!=mime:
+                raise ValueError()
+            body=self.rfile.read(size)
+            if len(body)!=size:
+                raise ValueError()
+            if not raw and not isinstance(json.loads(body),dict):
+                raise ValueError()
+            self.reply(*self.server.gateway.forward(self.path,key,body,mime))
+        except (ValueError,TypeError):
+            self.reply(400,b'{"error":"Invalid request"}')
+        except OSError:
+            self.close_connection=True
+
+
+def main():
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--hostname",required=True)
+    parser.add_argument("--upstream-port",type=int,default=8766)
+    parser.add_argument("--port",type=int,default=8767)
+    args=parser.parse_args()
+    if args.port==args.upstream_port:
+        parser.error("Gateway and studio ports must differ")
+    gateway=Gateway(args.hostname,args.upstream_port,os.environ.get("NIGHT_SIGNAL_PILOT_KEY"),
+                    os.environ.get("NIGHT_SIGNAL_CALLER_INVITE"))
+    with Server(gateway,args.port) as server:
+        print(f"Listener pilot origin: 127.0.0.1:{server.server_port}; expected HTTPS host {gateway.hostname}",flush=True)
+        try:
+            server.serve_forever()
+        except KeyboardInterrupt:
+            pass
+
+
+if __name__=="__main__":
+    main()
