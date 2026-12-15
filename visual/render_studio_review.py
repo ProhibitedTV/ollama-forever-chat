@@ -49,6 +49,11 @@ def main():
             "cycles_samples":a.samples if a.engine=="CYCLES" else None,
             "exposure":scene.view_settings.exposure,"view_transform":scene.view_settings.view_transform,
             "shots":[]}
+    if scene.get("neon_branding_version") == 1:
+        sys.path.insert(0,str(Path(__file__).resolve().parent))
+        from refine_neon import verify_level
+        bpy.context.view_layer.update()
+        report["neon"]=verify_level(scene)
     for name in CAMERAS:
         scene.camera=scene.objects[name]
         path=a.output/(name+".png")

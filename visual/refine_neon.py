@@ -31,6 +31,19 @@ def drive_level(owner, data_path, control, factor):
     driver.expression=str(factor)+"*min(max(level,0.0),1.0)"
 
 
+def verify_level(scene):
+    """Fail closed if the saved driver values disagree with the dimmer."""
+    control=scene.objects[CONTROL]
+    level=float(control["intensity"])
+    if not math.isfinite(level) or not 0<=level<=1:
+        raise ValueError("Invalid neon control")
+    emission=bpy.data.materials[MATERIAL].node_tree.nodes.get("Principled BSDF").inputs["Emission Strength"].default_value
+    energy=scene.objects[SPILL].data.energy
+    if not math.isclose(emission,7*level,abs_tol=1e-4) or not math.isclose(energy,14*level,abs_tol=1e-4):
+        raise RuntimeError("Neon drivers did not evaluate to requested intensity")
+    return {"intensity":level,"emission_strength":float(emission),"spill_watts":float(energy)}
+
+
 def tube(name, points, radius, material):
     c=bpy.data.curves.new(name,"CURVE")
     c.dimensions="3D"
@@ -73,6 +86,7 @@ def apply(scene,intensity):
     for x in (-1.15,1.15):
         for z in (2.68,2.94):
             ns.cyl("Neon backing fastener",(x,2.652,z),.012,.018,brass,(0,1,0))
+            ns.cyl("Neon wall mounting spacer",(x,2.773,z),.018,.075,brass,(0,1,0))
     # Tube runs are in front of the backing, with short brass wall clips.
     for i,path in enumerate(sign_paths()):
         coords=[(x,2.626,z) for x,z in path]
@@ -92,10 +106,13 @@ def apply(scene,intensity):
     control["intensity"]=intensity
     control.id_properties_ui("intensity").update(min=0.,max=1.,description="Neon brightness; 0 off, 1 full")
     bsdf=glow.node_tree.nodes.get("Principled BSDF")
-    # Drive socket value via its own RNA path.
-    drive_level(bsdf.inputs["Emission Strength"],"default_value",control,7)
+    # Use the owning node tree and the exact socket RNA path.
+    socket=bsdf.inputs["Emission Strength"]
+    drive_level(glow.node_tree,socket.path_from_id("default_value"),control,7)
     drive_level(light.data,"energy",control,14)
+    control.update_tag()
     bpy.context.view_layer.update()
+    verify_level(scene)
     if before!=snapshot(scene):
         raise RuntimeError("Protected host or camera state changed")
     scene["neon_branding_version"]=1
@@ -118,7 +135,7 @@ def main():
         scene.objects[CONTROL]["intensity"]=a.intensity
         scene.objects[CONTROL].update_tag()
         bpy.context.view_layer.update()
-        report={"intensity":a.intensity}
+        report=verify_level(scene)
     else:
         report=apply(scene,a.intensity)
     a.output.parent.mkdir(parents=True,exist_ok=True)

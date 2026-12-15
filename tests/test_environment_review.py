@@ -35,7 +35,8 @@ class EnvironmentReviewTests(unittest.TestCase):
             (output/"review.json").write_text(json.dumps({
                 "schema":1,"source_sha256":digest(source),"resolution":[1920,1080],
                 "frame":1,"engine":"CYCLES","cycles_samples":32,"exposure":0,
-                "view_transform":"AgX","blender":"fixture","shots":shots}))
+                "view_transform":"AgX","blender":"fixture","shots":shots,
+                **({"neon":{"intensity":.72}} if source.name=="06_neon.blend" else {})}))
         else:
             output.write_bytes(script.encode())
             if "--report" in args:
@@ -44,8 +45,9 @@ class EnvironmentReviewTests(unittest.TestCase):
 
     def test_plan_uses_optional_stages_and_preserves_paths(self):
         steps,final=build_steps("Blender.exe",self.source,self.output,optics=True,glass=True)
-        self.assertEqual(len(steps),7)
-        self.assertEqual(final.name,"05_photographic.blend")
+        self.assertEqual(len(steps),8)
+        self.assertEqual(final.name,"06_neon.blend")
+        self.assertEqual(steps[-3][1][steps[-3][1].index("--intensity")+1],"0.72")
         self.assertIn("--glass",steps[1][1])
         self.assertEqual(steps[-2][1][3],str(self.source))
         self.assertEqual(steps[-1][1][3],str(final))
@@ -53,10 +55,36 @@ class EnvironmentReviewTests(unittest.TestCase):
 
     def test_success(self):
         report=execute("blender",self.source,self.output,runner=self.fake_runner)
-        self.assertEqual(len(self.commands),6)
+        self.assertEqual(len(self.commands),7)
+        self.assertEqual(report["neon_verified"],{"intensity":.72})
         self.assertTrue((self.output/"completed.json").exists())
         self.assertEqual(report["visual_acceptance"],"pending human inspection")
         self.assertEqual(self.source.read_bytes(),b"synthetic source")
+
+    def test_no_neon(self):
+        report=execute("blender",self.source,self.output,neon_intensity=None,runner=self.fake_runner)
+        self.assertEqual(report["final_blend"],"04_closeups.blend")
+        self.assertIsNone(report["neon_verified"])
+
+    def test_invalid_neon_level(self):
+        with self.assertRaises(ValueError):
+            execute("blender",self.source,self.output,neon_intensity=1.1,runner=self.fake_runner)
+        self.assertFalse(self.output.exists())
+
+    def test_missing_neon_evidence_rejected(self):
+        def runner(argv,**kwargs):
+            result=self.fake_runner(argv,**kwargs)
+            args=argv[argv.index("--")+1:]
+            output=Path(args[args.index("--output")+1])
+            if output.name=="review_after":
+                p=output/"review.json"
+                data=json.loads(p.read_text())
+                del data["neon"]
+                p.write_text(json.dumps(data))
+            return result
+        with self.assertRaises(ValueError):
+            execute("blender",self.source,self.output,runner=runner)
+        self.assertFalse((self.output/"completed.json").exists())
 
     def test_failed_stage_stops(self):
         def runner(argv,**kwargs):

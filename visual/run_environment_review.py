@@ -5,6 +5,7 @@ Local Blender only; no network, streaming, or modification of the source blend.
 import argparse
 import hashlib
 import json
+import math
 from pathlib import Path
 import shutil
 import struct
@@ -27,7 +28,7 @@ def command(blender, source, script, args):
 
 
 def build_steps(blender, source, root, *, photos=None, materials=None, optics=False,
-                glass=False, frame=1, engine="CYCLES", scale=100, samples=32):
+                glass=False, neon_intensity=.72, frame=1, engine="CYCLES", scale=100, samples=32):
     """Return ordered commands and required outputs. Keep source paths absolute."""
     steps=[]
     current=source
@@ -57,6 +58,11 @@ def build_steps(blender, source, root, *, photos=None, materials=None, optics=Fa
         if optics:
             args+=["--optics"]
         add("05_photographic","refine_photographic.py",args,[out,report],out)
+    if neon_intensity is not None:
+        if not math.isfinite(neon_intensity) or not 0<=neon_intensity<=1:
+            raise ValueError("Neon intensity must be 0..1")
+        out=root/"06_neon.blend"
+        add("06_neon","refine_neon.py",["--output",out,"--intensity",neon_intensity],[out],out)
     final=current
     settings=["--frame",frame,"--engine",engine,"--scale",scale,"--samples",samples]
     for name,blend in (("review_before",source),("review_after",final)):
@@ -104,7 +110,7 @@ def compare_reviews(before,after):
 
 
 def execute(blender,source,root,*,photos=None,materials=None,optics=False,
-            glass=False,frame=1,engine="CYCLES",scale=100,samples=32,
+            glass=False,neon_intensity=.72,frame=1,engine="CYCLES",scale=100,samples=32,
             timeout=1800,runner=subprocess.run):
     source=Path(source).resolve(strict=True)
     root=Path(root).resolve()
@@ -117,7 +123,7 @@ def execute(blender,source,root,*,photos=None,materials=None,optics=False,
     if materials:
         materials=Path(materials).resolve(strict=True)
     steps,final=build_steps(blender,source,root,photos=photos,materials=materials,
-                            optics=optics,glass=glass,frame=frame,engine=engine,
+                            optics=optics,glass=glass,neon_intensity=neon_intensity,frame=frame,engine=engine,
                             scale=scale,samples=samples)
     source_hash=digest(source)
     root.mkdir(parents=True,exist_ok=False)
@@ -140,11 +146,16 @@ def execute(blender,source,root,*,photos=None,materials=None,optics=False,
     before=verify_review(root/"review_before",source,**settings)
     after=verify_review(root/"review_after",final,**settings)
     compare_reviews(before,after)
+    if neon_intensity is not None:
+        branding=after.get("neon")
+        if not isinstance(branding,dict) or not math.isclose(branding.get("intensity",-1),neon_intensity,abs_tol=1e-5):
+            raise ValueError("Missing or incorrect native neon brightness evidence")
     result={"schema":1,"source":str(source),"source_sha256":source_hash,
             "final_blend":final.name,"final_sha256":digest(final),
             "stages":records,"review_settings":settings,
             "photos_requested":bool(photos),"materials_requested":bool(materials),
             "optics_requested":optics,"glass_requested":glass,
+            "neon_intensity":neon_intensity,"neon_verified":after.get("neon") if neon_intensity is not None else None,
             "native_review_complete":True,"visual_acceptance":"pending human inspection"}
     with (root/"completed.json").open("x",encoding="utf-8") as f:
         json.dump(result,f,indent=2)
@@ -160,6 +171,9 @@ def main():
     p.add_argument("--materials",type=Path)
     p.add_argument("--optics",action="store_true")
     p.add_argument("--glass",action="store_true")
+    neon=p.add_mutually_exclusive_group()
+    neon.add_argument("--neon-intensity",type=float,default=.72)
+    neon.add_argument("--no-neon",action="store_true")
     p.add_argument("--frame",type=int,default=1)
     p.add_argument("--engine",choices=("CYCLES","BLENDER_EEVEE_NEXT"),default="CYCLES")
     p.add_argument("--scale",type=int,choices=(50,100),default=100)
@@ -170,7 +184,8 @@ def main():
     if not blender:
         raise FileNotFoundError("Blender executable not found; supply --blender")
     result=execute(blender,a.source,a.output,photos=a.photos,materials=a.materials,
-                   optics=a.optics,glass=a.glass,frame=a.frame,engine=a.engine,
+                   optics=a.optics,glass=a.glass,neon_intensity=None if a.no_neon else a.neon_intensity,
+                   frame=a.frame,engine=a.engine,
                    scale=a.scale,samples=a.samples,timeout=a.timeout)
     print(json.dumps(result,indent=2))
 
