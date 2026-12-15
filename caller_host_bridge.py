@@ -74,11 +74,12 @@ class LocalReply:
 
 
 class CallerBridge:
-    def __init__(self,source,reply,moderator,*,spacing=3):
+    def __init__(self,source,reply,moderator,*,spacing=3,voicemail=False):
         if type(spacing) is not int or not 2<=spacing<=100:
             raise ValueError("Invalid caller spacing")
         self.source,self.reply,self.moderator=source,reply,moderator
         self.spacing=spacing
+        self.voicemail=voicemail
         self.last_attempt=None
         self.pending=None
         self.stats={"accepted":0,"skipped":0,"errors":0}
@@ -104,7 +105,10 @@ class CallerBridge:
             summary=clean(turn["summary"],360)
             host=session.program.hosts[number%2].name
             text=clean(self.reply(model,host,summary,turn["topic"]),600)
-            if len(text.split())>80 or checked(self.moderator,text,600) is None:
+            if self.voicemail:
+                # Clearly attribute a screened paraphrase, never simulate the original caller voice.
+                text=clean("From our listener mailbox: "+summary+" "+text,1000)
+            if len(text.split())>(130 if self.voicemail else 80) or checked(self.moderator,text,1000 if self.voicemail else 600) is None:
                 self.stats["skipped"]+=1
                 self.reject(claimed)
                 return None

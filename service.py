@@ -112,9 +112,12 @@ def main(argv=None):
     parser.add_argument("--turns", type=nonnegative, help="optional finite rehearsal")
     parser.add_argument("--caller-port",type=int,help="Enable optional local caller summaries")
     parser.add_argument("--caller-moderator-model",help="Explicit local reply moderation model")
+    parser.add_argument("--caller-voicemail",action="store_true",help="Read screened mailbox paraphrases before host reactions")
     args = parser.parse_args(argv)
     if (args.caller_port is None)!=(args.caller_moderator_model is None):
         parser.error("Caller port and moderator model must be supplied together")
+    if args.caller_voicemail and args.caller_port is None:
+        parser.error("Voicemail requires a local caller port")
     # Never replace the conversation database with a status snapshot.
     if args.db.expanduser().resolve() == args.health.expanduser().resolve():
         parser.error("database and health paths must differ")
@@ -133,7 +136,7 @@ def main(argv=None):
             from caller_host_bridge import CallerSource, CallerBridge, LocalReply
             from autonomous_calls import OllamaModerator
             caller_reply=CallerBridge(CallerSource(os.environ.get("NIGHT_SIGNAL_HOST_KEY"),args.caller_port),
-                                      LocalReply(),OllamaModerator(args.caller_moderator_model))
+                                      LocalReply(),OllamaModerator(args.caller_moderator_model),voicemail=args.caller_voicemail)
         result = serve(store, args.session, health, emit,
                        policy=RetryPolicy(retries=args.retries), max_turns=args.turns,
                        caller_reply=caller_reply)

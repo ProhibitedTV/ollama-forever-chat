@@ -34,4 +34,5 @@ jobs:
       - run: node --check listener_gateway/app.js
       - run: node --check dashboard/app.js
       - run: node --check presentation/app.js
+      - run: node --check voicemail/app.js
       - run: node tests/test_caller_pcm.js
