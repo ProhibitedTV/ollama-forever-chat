@@ -97,3 +97,19 @@ class SchedulerTests(unittest.TestCase):
 
     def test_empty_queue(self):
         self.assertEqual(ready_window(self.root, "session", 0), ())
+
+    def test_complete_topic_waits_even_when_partial_audio_exceeds_buffer(self):
+        s=Scheduler(self.cues,turns_per_segment=8,complete_segments=True)
+        e=s.choose(self.clips(0,7,240000))
+        self.assertEqual(e.kind,"break")
+        s.complete(e)
+        s.complete(s.choose(self.clips(0,8)))
+        for i in range(8):
+            e=s.choose(self.clips(i,8-i))
+            self.assertEqual((e.kind,e.turn),("speech",i))
+            s.complete(e)
+        self.assertEqual(s.choose(self.clips(8,7,240000)).kind,"break")
+
+    def test_complete_topic_cannot_exceed_window(self):
+        with self.assertRaises(ValueError):
+            Scheduler(self.cues,turns_per_segment=21,complete_segments=True)

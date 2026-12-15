@@ -16,9 +16,9 @@ class PlayoutJournal:
     Use one sink; SQLite serializes state writes, not external playback.
     """
     def __init__(self, database, queue, session, cues, *, start=0,
-                 turns_per_segment=4, buffer_seconds=15):
+                 turns_per_segment=4, buffer_seconds=15, complete_segments=False):
         self.configure(database, queue, session, cues, start=start,
-                       turns_per_segment=turns_per_segment, buffer_seconds=buffer_seconds)
+                       turns_per_segment=turns_per_segment, buffer_seconds=buffer_seconds, complete_segments=complete_segments)
         initial = self.new_scheduler()
         config = self.config_json()
         with self.transaction() as db:
@@ -32,7 +32,7 @@ class PlayoutJournal:
             if stored != config:
                 raise ValueError("Journal belongs to a different session, queue or configuration")
 
-    def configure(self,database,queue,session,cues,*,start=0,turns_per_segment=4,buffer_seconds=15):
+    def configure(self,database,queue,session,cues,*,start=0,turns_per_segment=4,buffer_seconds=15,complete_segments=False):
         self.database=Path(database).resolve()
         self.queue=Path(queue).resolve(strict=True)
         if not self.queue.is_dir() or not isinstance(session,str) or not session.strip():
@@ -40,6 +40,7 @@ class PlayoutJournal:
         self.session=session
         self.cues=tuple(cues)
         self.options=dict(start=start,turns_per_segment=turns_per_segment,buffer_seconds=buffer_seconds)
+        if complete_segments:self.options["complete_segments"]=True
         self.by_id={cue.id:cue for cue in self.cues}
 
     def config_json(self):
@@ -49,7 +50,7 @@ class PlayoutJournal:
             sort_keys=True,allow_nan=False)
 
     @classmethod
-    def inspect_existing(cls,database,queue,session,cues,output,*,conversation_cursor):
+    def inspect_existing(cls,database,queue,session,cues,output,*,conversation_cursor,turns_per_segment=4,complete_segments=False):
         """Validate the existing journal without initializing or advancing it."""
         path=Path(database)
         if not path.exists():
@@ -59,7 +60,7 @@ class PlayoutJournal:
         if not path.is_file() or not Path(queue).is_dir():
             raise ValueError("Existing journal requires its original queue")
         obj=cls.__new__(cls)
-        obj.configure(path,queue,session,cues)
+        obj.configure(path,queue,session,cues,turns_per_segment=turns_per_segment,complete_segments=complete_segments)
         try:
             with closing(sqlite3.connect(obj.database.as_uri()+"?mode=ro",uri=True,timeout=2)) as db:
                 db.execute("BEGIN")

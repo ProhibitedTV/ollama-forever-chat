@@ -94,7 +94,7 @@ class Scheduler:
     Caller supplies a fresh manifest window at each event boundary, validates
     decoded PCM before playing and acknowledges only actual completed playback.
     """
-    def __init__(self, cues, *, start=0, turns_per_segment=4, buffer_seconds=15):
+    def __init__(self, cues, *, start=0, turns_per_segment=4, buffer_seconds=15, complete_segments=False):
         if (type(start) is not int or not 0 <= start <= MAX_TURN
                 or type(turns_per_segment) is not int or not 2 <= turns_per_segment <= 1000
                 or type(buffer_seconds) not in (int, float)
@@ -105,6 +105,9 @@ class Scheduler:
         self.bumpers = tuple(c for c in cues if c.role == "bumper")
         if not self.breaks or len({c.id for c in cues}) != len(cues):
             raise ValueError("A unique approved fallback catalog is required")
+        if type(complete_segments) is not bool or (complete_segments and turns_per_segment > MAX_WINDOW):
+            raise ValueError("Complete segment must fit ready window")
+        self.complete_segments = complete_segments
         self.cursor = start
         self.turns_per_segment = turns_per_segment
         self.target_frames = math.ceil(buffer_seconds * SAMPLE_RATE)
@@ -132,6 +135,8 @@ class Scheduler:
         ready = bool(segment) and (not self.buffering
                  or sum(c.frames for c in segment) >= self.target_frames
                  or len(segment) == remaining or len(segment) == MAX_WINDOW)
+        if self.complete_segments:
+            ready = len(segment) == remaining
         if not ready:
             cue = self.breaks[self.break_index % len(self.breaks)]
             cue.verify()
