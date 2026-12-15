@@ -49,3 +49,18 @@ class StationHealthTests(unittest.TestCase):
 
     def test_invalid_obs(self):
         self.assertEqual(collect(obs=lambda:{**obs_fixture(),"fps":float("nan")})["obs"]["state"],"unavailable")
+
+    def test_fractional_temperature_roundtrip(self):
+        d=collect(gpu=lambda:parse_gpu("0,50.34,92,10342,12288"))
+        self.assertEqual(d["gpu"]["state"],"ok")
+        publish(self.path,d)
+        self.assertEqual(read(self.path)["gpu"]["value"][0]["temperature_c"],50.34)
+
+    def test_invalid_fractional_temperature(self):
+        for value in ("nan","inf","-0.1","150.01","N/A",""):
+            with self.subTest(value=value),self.assertRaises(ValueError):
+                parse_gpu(f"0,{value},92,1000,12288")
+
+    def test_other_gpu_fields_remain_integral(self):
+        for row in ("0.1,50.34,92,1000,12288","0,50.34,92.5,1000,12288","0,50.34,92,1000.5,12288"):
+            with self.assertRaises(ValueError):parse_gpu(row)

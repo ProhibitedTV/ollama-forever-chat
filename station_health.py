@@ -22,8 +22,8 @@ def number(v,limit=10**15):
 
 def valid_gpu(g):
     return (isinstance(g,dict) and set(g)==set(GPU_FIELDS)
-            and all(type(g[k]) is int and 0<=g[k]<=10**8 for k in GPU_FIELDS)
-            and g["index"]<64 and g["temperature_c"]<=150 and g["utilization_pct"]<=100
+            and all(type(g[k]) is int and 0<=g[k]<=10**8 for k in GPU_FIELDS if k!="temperature_c")
+            and g["index"]<64 and number(g["temperature_c"],150) and g["utilization_pct"]<=100
             and 0<g["memory_total_mib"] and g["memory_used_mib"]<=g["memory_total_mib"])
 
 
@@ -32,7 +32,7 @@ def parse_gpu(text):
     for row in csv.reader(text.splitlines()):
         if len(row)!=5 or len(rows)>=16:
             raise ValueError("Invalid GPU sample")
-        g=dict(zip(GPU_FIELDS,(int(x.strip()) for x in row)))
+        g=dict(zip(GPU_FIELDS,(float(x.strip()) if k=="temperature_c" else int(x.strip()) for k,x in zip(GPU_FIELDS,row))))
         if not valid_gpu(g) or any(r["index"]==g["index"] for r in rows):
             raise ValueError("Invalid GPU metrics")
         rows.append(g)
