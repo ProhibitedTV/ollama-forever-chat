@@ -7,7 +7,7 @@ async function api(path,key,data={},raw=false) {
     const response=await fetch("/api/"+path,{method:"POST",headers:{
         "Authorization":"Bearer "+key,"Content-Type":raw?"audio/wav":"application/json"},
         body:raw?data:JSON.stringify(data),cache:"no-store"});
-    if(!response.ok) throw new Error("Request refused, closed or expired ("+response.status+")");
+    if(!response.ok){const error=new Error("Request refused, closed or expired ("+response.status+")");error.status=response.status;throw error;}
     return response.headers.get("Content-Type").startsWith("audio/")?response.blob():response.json();
 }
 function action(id,where,fn) {
@@ -27,9 +27,10 @@ async function status(){
         if(!callerActive){mic.cancel();clearMic();clearReturn();}
         callerBlocked=!!(s.review_pending||s.host_pending||s.return_pending);
         if(callerActive&&s.return_pending&&!returnBusy)await fetchReturn(key);
+        if(key!==callerToken)return;
         el("callerMessage").textContent=s.state+(s.review_pending?" — screening audio":s.host_pending?" — waiting for host":s.return_pending?" — preparing host reply":"");
         updateMicControls();
-    }catch(e){if(key===callerToken){callerActive=false;mic.cancel();clearMic();clearReturn();el("startMic").disabled=true;el("callerMessage").textContent=e.message;}throw e;}
+    }catch(e){if(key===callerToken){callerActive=false;callerBlocked=true;mic.cancel();clearMic();clearReturn();if(e.status===403)callerToken="";updateMicControls();el("callerMessage").textContent=e.status===403?"Call ended or expired. Join again with an invitation.":e.message;}throw e;}
     finally{statusBusy=false;}
 }
 function updateMicControls(){

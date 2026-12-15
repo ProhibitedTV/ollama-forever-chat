@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import re
 from threading import BoundedSemaphore, Lock
+from secrets import token_urlsafe
 from time import monotonic
 
 from caller_audio_review import MAX_WAV
@@ -53,6 +54,39 @@ class RateLimits:
             return True
 
 
+class PilotSessions:
+    """Bounded ephemeral public-to-private token mapping, never exposes studio keys."""
+    def __init__(self,clock=monotonic):
+        self.clock=clock
+        self.lock=Lock()
+        self.sessions={}
+
+    def prune(self):
+        now=self.clock()
+        self.sessions={k:v for k,v in self.sessions.items() if v[1]>now}
+
+    def issue(self,upstream):
+        if not isinstance(upstream,str) or not TOKEN.fullmatch(upstream):
+            raise ValueError("Invalid upstream session")
+        with self.lock:
+            self.prune()
+            if len(self.sessions)>=32:
+                raise ValueError("Pilot session capacity exhausted")
+            key=token_urlsafe(32)
+            self.sessions[key]=(upstream,self.clock()+900)
+            return key
+
+    def resolve(self,key):
+        with self.lock:
+            self.prune()
+            entry=self.sessions.get(key)
+            return entry[0] if entry else None
+
+    def revoke(self,key):
+        with self.lock:
+            self.sessions.pop(key,None)
+
+
 class Gateway:
     def __init__(self,hostname,upstream_port,pilot_key,upstream_key):
         if not isinstance(hostname,str) or not re.fullmatch(r"[a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])?",hostname) or "." not in hostname:
@@ -67,18 +101,29 @@ class Gateway:
         self.pilot_key=pilot_key
         self.upstream_key=upstream_key
         self.rates=RateLimits()
+        self.sessions=PilotSessions()
+
+    def authorized(self,path,key):
+        if path=="/api/mode":
+            return True
+        if path=="/api/join":
+            return TOKEN.fullmatch(key) is not None and hmac.compare_digest(key,self.pilot_key)
+        return TOKEN.fullmatch(key) is not None and self.sessions.resolve(key) is not None
 
     def forward(self,path,key,body,mime):
         if path not in ROUTES:
             return 404,b'{"error":"Not found"}',"application/json"
         if path=="/api/mode":
             return 200,b'{"autonomous":true}',"application/json"
+        public_key=key
         if path=="/api/join":
-            if not hmac.compare_digest(key,self.pilot_key):
+            if not self.authorized(path,key):
                 return 403,b'{"error":"Invitation required"}',"application/json"
             key=self.upstream_key
-        elif not TOKEN.fullmatch(key):
-            return 403,b'{"error":"Caller authorization required"}',"application/json"
+        else:
+            key=self.sessions.resolve(public_key)
+            if key is None:
+                return 403,b'{"error":"Caller authorization required"}',"application/json"
         origin=f"http://127.0.0.1:{self.upstream_port}"
         conn=http.client.HTTPConnection("127.0.0.1",self.upstream_port,timeout=6)
         try:
@@ -96,6 +141,8 @@ class Gateway:
             content_type=response.getheader("Content-Type")
             if response.status!=200:
                 status=response.status if response.status in (400,403,404,429,503) else 503
+                if status==403 and path!="/api/join":
+                    self.sessions.revoke(public_key)
                 return status,b'{"error":"Caller request refused or unavailable"}',"application/json"
             if content_type=="audio/wav" and path=="/api/caller/return":
                 limit=MAX_REPLY
@@ -106,6 +153,29 @@ class Gateway:
             result=response.read(limit+1)
             if not result or len(result)>limit:
                 raise ValueError("Invalid upstream response size")
+            if content_type=="application/json":
+                value=json.loads(result)
+                if not isinstance(value,dict):
+                    raise ValueError("Invalid upstream JSON")
+                if path=="/api/join":
+                    if set(value)!={"token","state"} or value["state"]!="waiting":
+                        raise ValueError("Invalid join response")
+                    value={"token":self.sessions.issue(value["token"]),"state":"waiting"}
+                elif path=="/api/caller/status":
+                    fields={"state","review_pending","host_pending","return_pending"}
+                    if set(value)!=fields or value["state"] not in ("waiting","screened","active") or any(type(value[k]) is not bool for k in fields-{"state"}):
+                        raise ValueError("Invalid caller status")
+                elif path=="/api/caller/audio":
+                    if set(value)!={"utterance"} or not isinstance(value["utterance"],str) or not 1<=len(value["utterance"])<=100:
+                        raise ValueError("Invalid utterance response")
+                    value={"accepted":True}
+                elif path=="/api/caller/hangup":
+                    if value!={"closed":True}:
+                        raise ValueError("Invalid hangup response")
+                    self.sessions.revoke(public_key)
+                elif path=="/api/caller/return" and value!={"ready":False}:
+                    raise ValueError("Invalid return status")
+                result=json.dumps(value,separators=(",",":")).encode()
             return 200,result,content_type
         except (OSError,ValueError,http.client.HTTPException):
             return 503,b'{"error":"Call service unavailable"}',"application/json"
@@ -182,7 +252,7 @@ class Handler(BaseHTTPRequestHandler):
         try:
             auth=self.headers.get_all("Authorization",[])
             key=auth[0][7:] if len(auth)==1 and auth[0].startswith("Bearer ") else ""
-            if self.path!="/api/mode" and not TOKEN.fullmatch(key):
+            if not self.server.gateway.authorized(self.path,key):
                 return self.reply(403,b'{"error":"Authorization required"}')
             if not self.server.gateway.rates.allow(self.path,key):
                 return self.reply(429,b'{"error":"Too many requests"}')
