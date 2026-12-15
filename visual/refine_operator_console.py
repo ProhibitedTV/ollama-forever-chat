@@ -17,6 +17,7 @@ import build_night_signal as ns
 from refine_control_room import snapshot,stem,boxes,PROTECTED
 from refine_closeups import ring
 from studio_console_layout import strips,connector_centers,validate,TOP,CENTER_Y,WIDTH,DEPTH
+import refine_tape_and_patch as tape_detail
 
 COLLECTION="11 Operator console and headphone hardware"
 EXPECTED={"EQ knob":30,"Fader slot":10,"Fader cap":10,"Channel signal":10}
@@ -55,6 +56,7 @@ def flat(name,label,x,y,size,material,z=TOP+.008):
 def apply(scene):
     bpy.context.view_layer.update()
     controls,cups=preflight(scene)
+    tape_originals=tape_detail.preflight(scene)
     before=snapshot(scene)
     count=len(scene.objects)
     ns.collection(COLLECTION)
@@ -134,6 +136,7 @@ def apply(scene):
         ns.cyl("Headphone yoke pivot",(outer-inward*.004,y,z+.036),.011,.009,black,(1,0,0))
         ns.cable("Headphone metal yoke",[(outer,y-.043,z-.016),(outer,y-.052,z+.025),
                  (outer,y,z+.061),(outer,y+.052,z+.025),(outer,y+.043,z-.016)],.0035,metal)
+    tape_report=tape_detail.apply(tape_originals)
     bpy.context.view_layer.update()
     if before!=snapshot(scene):
         raise RuntimeError("Protected camera/host/timeline state changed")
@@ -141,7 +144,7 @@ def apply(scene):
     scene["environment_review"]="Native visual acceptance pending"
     return {"schema":1,"objects_before":count,"objects_after":len(scene.objects),
             "protected_state_unchanged":True,"channels":10,"rear_connectors":9,
-            "headphone_cups":4,"meters":"static scenic props; not live telemetry"}
+            "headphone_cups":4,"meters":"static scenic props; not live telemetry","tape_detail":tape_report}
 
 
 def main():
