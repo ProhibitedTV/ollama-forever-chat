@@ -98,7 +98,7 @@ without a tts_backend key keep their original Qwen backend, device, and queue
 identity. This is a per-workspace selection, not a mid-show voice fallback.
 
 Create a separate Python 3.11+ environment and install
-python -m pip install -r requirements-kokoro.txt. Place the official files
+`python -m pip install -r requirements-kokoro.txt`. Place the official files
 kokoro-v1.0.onnx and voices-v1.0.bin from
 https://github.com/thewh1teagle/kokoro-onnx/releases/tag/model-files-v1.1
 in the local tts_model directory. No files are fetched by the station.
@@ -116,3 +116,10 @@ not reused. The Qwen example settings are tts_backend=qwen,
 tts_device=cuda:0, language=English, voice_a=Ryan and voice_b=Aiden,
 with its existing model directory. Optional caller transcription has its own
 dependencies. No public streaming settings are changed by this configuration.
+
+The two-turn native CPU check used the same accepted transcript as the Qwen
+reference, a fresh workspace, and the speech worker command from the read-only
+station plan. Under concurrent local Ollama generation, it produced 48.43
+seconds of speech in 24.88 seconds of worker wall time. Both clips decoded
+cleanly. This is a short private demonstration, not a full station soak or
+voice-quality approval.
