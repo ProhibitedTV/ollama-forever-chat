@@ -87,5 +87,8 @@ def run_session(store, session_id, generate, on_turn, stop=None, max_turns=None,
             text = spoken_line(text, host)
         turn = store.append(session_id, session.next_turn, text)
         completed += 1
+        callback=getattr(caller_reply,"committed",None)
+        if callback:
+            callback(turn)
         on_turn(turn)
     return completed

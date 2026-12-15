@@ -11,13 +11,15 @@ from caller_waiting_room import WaitingRoom
 from caller_audio_review import AudioReview, MAX_WAV
 from autonomous_calls import AutonomousCalls, OllamaModerator
 from caller_worker import CallWorker
+from caller_return import ReturnAudio
 
 ASSETS=Path(__file__).resolve().parent/"call_console"
 MAX_JSON=8192
 
 
 class Console:
-    def __init__(self, room=None, *, moderator=None, transcribe=None, host_key=None):
+    def __init__(self, room=None, *, moderator=None, transcribe=None, host_key=None,
+                 return_queue=None, return_session=None):
         self.room=room if room is not None else WaitingRoom()
         self.review=AudioReview(self.room)
         self.producer_key=token_urlsafe(32)
@@ -26,12 +28,19 @@ class Console:
         self.auto=None
         self.worker=None
         self.host_key=None
+        self.returns=None
+        if (return_queue is None)!=(return_session is None):
+            raise ValueError("Return queue and session must be paired")
+        if return_queue is not None:
+            self.returns=ReturnAudio(self.room,return_queue,return_session)
         if moderator is not None or transcribe is not None or host_key is not None:
             if not isinstance(host_key,str) or len(host_key)<32 or len(host_key)>200 or not host_key.isascii():
                 raise ValueError("Set a distinct private host bearer key (32+ ASCII characters)")
             self.auto=AutonomousCalls(self.room,self.review,moderator,transcribe)
             self.worker=CallWorker(self.auto)
             self.host_key=host_key
+        elif self.returns is not None:
+            raise ValueError("Return audio requires autonomous mode")
 
     @staticmethod
     def matches(a,b):
@@ -55,10 +64,22 @@ class Console:
                 self.worker.check()
             if path=="/api/mode":
                 return {"autonomous":self.auto is not None}
+            if self.returns:
+                self.returns.prune()
+            if path=="/api/host/committed":
+                if self.auto is None or not self.matches(key,self.host_key):
+                    raise PermissionError("Host authorization required")
+                if self.returns:
+                    self.returns.commit(data.get("id"),data.get("number"),data.get("sha256"))
+                return {"ok":True}
             if path=="/api/host/next":
                 if self.auto is None or not self.matches(key,self.host_key):
                     raise PermissionError("Host authorization required")
+                if self.returns and self.returns.receipt is not None:
+                    return {"turn":None}
                 turn=self.auto.take_turn()
+                if turn and self.returns:
+                    self.returns.reserve(turn)
                 return {"turn":None if not turn else {"id":turn.utterance_id,
                             "topic":turn.topic,"summary":turn.summary}}
             if path=="/api/join":
@@ -75,8 +96,14 @@ class Console:
                 if path=="/api/caller/status":
                     call=next(c for c in self.room.snapshot() if c.id==cid)
                     clip=self.review.preview()
-                    return {"state":call.state,"review_pending":bool(clip and clip.caller_id==cid)}
+                    return {"state":call.state,"review_pending":bool(clip and clip.caller_id==cid),
+                            "return_pending":bool(self.returns and self.returns.pending(cid))}
+                if path=="/api/caller/return":
+                    audio=self.returns.audio(cid) if self.returns else None
+                    return audio if audio is not None else {"ready":False}
                 if path=="/api/caller/audio":
+                    if self.returns and self.returns.pending(cid):
+                        raise ValueError("Wait for host reply")
                     return {"utterance":self.review.submit(cid,data)}
                 if path=="/api/caller/hangup":
                     self.review.disconnect(cid)
@@ -99,6 +126,8 @@ class Console:
                     return {"ok":True}
                 if action=="dump":
                     self.auto.discard()
+                    if self.returns:
+                        self.returns.discard()
                     return {"ok":True}
                 raise PermissionError("Manual caller operations disabled in autonomous mode")
             if action=="status":
@@ -241,14 +270,19 @@ def main():
     p.add_argument("--moderator-model")
     p.add_argument("--whisper-model-dir",type=Path)
     p.add_argument("--whisper-device",choices=("cpu","cuda"),default="cpu")
+    p.add_argument("--return-queue",type=Path)
+    p.add_argument("--return-session")
     a=p.parse_args()
+    if (a.return_queue is None)!=(a.return_session is None) or (a.return_queue and not a.autonomous):
+        p.error("Return queue/session require autonomous mode and both arguments")
     if a.autonomous:
         if not a.moderator_model or not a.whisper_model_dir:
             p.error("Autonomous mode needs explicit local moderator and Whisper model")
         from caller_transcription import LocalWhisper
         console=Console(moderator=OllamaModerator(a.moderator_model),
                         transcribe=LocalWhisper(a.whisper_model_dir,a.whisper_device),
-                        host_key=os.environ.get("NIGHT_SIGNAL_HOST_KEY"))
+                        host_key=os.environ.get("NIGHT_SIGNAL_HOST_KEY"),
+                        return_queue=a.return_queue,return_session=a.return_session)
     else:
         console=Console()
     with Server(console,a.port) as server:

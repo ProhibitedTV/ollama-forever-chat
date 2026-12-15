@@ -11,7 +11,7 @@
 <label><input type="checkbox" id="record"> I consent to recording during a call.</label>
 <label><input type="checkbox" id="broadcast"> I consent to a screened broadcast if later enabled.</label>
 <button id="join">Join waiting room</button> <button id="callerStatus">Refresh my status</button>
-<p id="callerMessage" role="status"></p>
+<p id="callerMessage" role="status"></p><p id="returnStatus" role="status"></p><audio id="returnPlayer" controls></audio>
 <div><button id="startMic" disabled>Record microphone</button> <button id="stopMic" disabled>Stop recording</button> <button id="cancelMic" disabled>Discard recording</button><p id="micStatus" role="status">Join and wait for admission before recording.</p><audio id="micPreview" controls></audio><button id="submitMic" disabled>Submit recording</button></div>
 <label>Private test audio (24 kHz mono PCM WAV, up to 20 seconds)<input id="wav" type="file" accept=".wav,audio/wav"></label>
 <button id="sendAudio">Submit utterance</button> <button id="hangup">Hang up</button>

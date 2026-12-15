@@ -1,5 +1,6 @@
 """Opt-in, best-effort caller replies at durable host turn boundaries."""
 import json
+import hashlib
 import re
 from urllib.request import Request, build_opener, ProxyHandler, HTTPRedirectHandler
 
@@ -42,6 +43,11 @@ class CallerSource:
             raise ValueError("Invalid caller envelope")
         return result["turn"]
 
+    def committed(self,utterance,number,text):
+        self.http.post(self.url+"/api/host/committed",{"id":utterance,"number":number,
+            "sha256":hashlib.sha256(text.encode("utf-8")).hexdigest()},2,
+            {"Authorization":"Bearer "+self.key,"Origin":self.url})
+
 
 class LocalReply:
     def __init__(self):
@@ -70,9 +76,11 @@ class CallerBridge:
         self.source,self.reply,self.moderator=source,reply,moderator
         self.spacing=spacing
         self.last_attempt=None
+        self.pending=None
         self.stats={"accepted":0,"skipped":0,"errors":0}
 
     def __call__(self,session,model):
+        self.pending=None
         if session.program is None:
             return None
         number=session.next_turn
@@ -94,9 +102,22 @@ class CallerBridge:
                 self.stats["skipped"]+=1
                 return None
             self.stats["accepted"]+=1
+            self.pending=(turn["id"],number)
             return text
         except Exception:
             # An optional call never consumes a durable cursor or stops the
             # normal generation path. No raw exception/summary in logs.
             self.stats["errors"]+=1
             return None
+
+    def committed(self,turn):
+        pending=self.pending
+        self.pending=None
+        if pending is None or pending[1]!=turn.number:
+            return
+        notify=getattr(self.source,"committed",None)
+        if notify:
+            try:
+                notify(pending[0],turn.number,turn.text)
+            except Exception:
+                self.stats["errors"]+=1

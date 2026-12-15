@@ -2,6 +2,7 @@
 const el=id=>document.getElementById(id);
 let callerToken="", clip=null, reviewed=null, blobUrl=null, audioGeneration=0;
 let micBlob=null,micUrl=null,callerActive=false,statusBusy=false,modeAutonomous=false;
+let returnUrl=null,returnBusy=false;
 const producer=()=>el("producer").value;
 async function api(path,key,data={},raw=false) {
     const response=await fetch("/api/"+path,{method:"POST",headers:{
@@ -32,10 +33,11 @@ async function status(){
         const s=await api("caller/status",key);
         if(key!==callerToken)return;
         callerActive=s.state==="active";
-        if(!callerActive){mic.cancel();clearMic();}
+        if(!callerActive){mic.cancel();clearMic();clearReturn();}
+        if(callerActive&&s.return_pending&&!returnBusy)await fetchReturn(key);
         el("callerMessage").textContent=s.state+(s.review_pending?" — awaiting audio review":"");
-        el("startMic").disabled=!callerActive||s.review_pending||!!mic.current||!!micBlob;
-    }catch(e){if(key===callerToken){callerActive=false;mic.cancel();clearMic();el("startMic").disabled=true;el("callerMessage").textContent=e.message;}throw e;}
+        el("startMic").disabled=!callerActive||s.review_pending||s.return_pending||!!mic.current||!!micBlob;
+    }catch(e){if(key===callerToken){callerActive=false;mic.cancel();clearMic();clearReturn();el("startMic").disabled=true;el("callerMessage").textContent=e.message;}throw e;}
     finally{statusBusy=false;}
 }
 async function refresh(){
@@ -72,7 +74,7 @@ action("sendAudio","callerMessage",async()=>{
     await api("caller/audio",callerToken,file,true);await status();
 });
 action("hangup","callerMessage",async()=>{
-    const key=callerToken;callerToken="";callerActive=false;mic.cancel();clearMic();el("startMic").disabled=true;
+    const key=callerToken;callerToken="";callerActive=false;mic.cancel();clearMic();clearReturn();el("startMic").disabled=true;
     try{await api("caller/hangup",key);}finally{el("callerMessage").textContent="Call closed";el("wav").value="";}
 });
 for(const [id,command,data] of [["open","enable",{enabled:true}],["close","enable",{enabled:false}],["accept","accept",{}],["dump","dump",{}]]){
@@ -126,7 +128,27 @@ el("submitMic").addEventListener("click",async()=>{
     try{await api("caller/audio",key,blob,true);if(key===callerToken){clearMic();el("micStatus").textContent="Utterance submitted";await status();}}
     catch(e){if(key===callerToken){el("micStatus").textContent=e.message;el("submitMic").disabled=!micBlob||!callerActive;}}
 });
-window.addEventListener("pagehide",()=>{mic.cancel();clearMic();});
+window.addEventListener("pagehide",()=>{mic.cancel();clearMic();clearReturn();});
 document.addEventListener("visibilitychange",()=>{if(document.hidden&&mic.current){mic.cancel();clearMic();el("micStatus").textContent="Recording canceled when page became hidden";}});
 setInterval(()=>{if(callerToken)status().catch(()=>{});},1500);
 api("mode","").then(mode=>{modeAutonomous=mode.autonomous;if(mode.autonomous){el("producerDesk").hidden=true;el("callerMessage").textContent="Autonomous screening enabled. Join and wait for admission.";}}).catch(()=>{});
+
+function clearReturn(){
+    const p=el("returnPlayer");p.pause();p.removeAttribute("src");p.load();
+    if(returnUrl)URL.revokeObjectURL(returnUrl);returnUrl=null;
+    el("returnStatus").textContent="";
+}
+async function fetchReturn(key){
+    returnBusy=true;
+    try{
+        const result=await api("caller/return",key);
+        if(key!==callerToken)return;
+        if(result instanceof Blob){
+            clearReturn();
+            returnUrl=URL.createObjectURL(result);
+            const p=el("returnPlayer");p.src=returnUrl;
+            el("returnStatus").textContent="Host reply ready — play to listen privately.";
+            try{await p.play();}catch(_){/* browser autoplay policy: user can press play */}
+        }else el("returnStatus").textContent="Waiting for host reply…";
+    }finally{returnBusy=false;}
+}
