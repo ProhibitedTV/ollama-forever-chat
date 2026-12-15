@@ -69,6 +69,8 @@ def plan(d,*,environ=None):
     db=absolute(d["database"],"database")
     session=string(d["session"],"session")
     cursor=existing_session(db,session)
+    with closing(sqlite3.connect(db.as_uri()+"?mode=ro",uri=True,timeout=2)) as c:
+        programmed=c.execute("SELECT s.model_a,p.config FROM sessions s LEFT JOIN programs p ON p.session_id=s.id WHERE s.id=?",(session,)).fetchone()
     model=string(d["tts_model"],"tts_model")
     model_path=absolute(model,"tts_model")
     if not model_path.is_dir():raise ValueError("Local TTS model directory required")
@@ -123,13 +125,15 @@ def plan(d,*,environ=None):
         services.append({"role":role,"args":args,"retries":5})
     research=d.get("research",{})
     if research is not False:
-        if not isinstance(research,dict) or set(research)-{"moderator_model","interval"}:raise ValueError("Invalid research configuration")
+        if not isinstance(research,dict) or set(research)-{"moderator_model","interval","offline_only"} or type(research.get("offline_only",False)) is not bool:raise ValueError("Invalid research configuration")
         hosts.append("--research")
-        if "moderator_model" in research:
-            reviewer=string(research["moderator_model"],"research moderator model")
+        if research.get("offline_only",False):
+            if set(research)-{"offline_only"}:raise ValueError("Offline research cannot specify online settings")
+        elif programmed[1] is not None:
+            reviewer=string(research.get("moderator_model",programmed[0]),"research moderator model")
             interval=integer(research.get("interval",900),"research interval",300,86400)
             add("research",common+["--moderator-model",reviewer,"--interval",str(interval)])
-        elif "interval" in research:raise ValueError("Research interval requires moderator model")
+        elif research:raise ValueError("Online research requires a programmed session")
     mailbox=d.get("mailbox")
     if mailbox is not None:
         if not isinstance(mailbox,dict) or set(mailbox)-{"moderator_model","whisper_model_dir","whisper_device"} or not {"moderator_model","whisper_model_dir"}<=set(mailbox):

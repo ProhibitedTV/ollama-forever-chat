@@ -10,7 +10,14 @@
     }
   ],
   "topics": [
-    "Off-air fictional case: a driver on a rural road reports three amber lights holding a steady triangle above a ridge before dimming out. The report gives no location or images. Make the distinction between the observation and a plausible explanation obvious. Each turn is 15 to 27 spoken words, no caller reenactments."
+    "Fictional case: a driver reports three amber lights above a ridge. Compare observation with ordinary explanations. Do not invent location, witnesses or proof.",
+    "Folklore roundtable: why do similar tales of strange creatures emerge in different cultures? Treat these as stories, not zoological evidence.",
+    "Methods workshop: a fictional observer hears an unidentified sound at night. Discuss wind, machinery, wildlife and recording limitations without claiming a real encounter.",
+    "Archive discussion: what makes a historical witness report reliable or unreliable? Explain provenance, contemporaneous notes and independent corroboration.",
+    "Thought experiment: an ambiguous radio signal repeats at irregular intervals. Discuss how interference and natural sources could be tested. Explicitly hypothetical.",
+    "Night sky workshop: how could perspective, clouds and moving lights distort a witness's impression? Use hypothetical examples, never invent a real sighting.",
+    "Folklore roundtable: how do ghost stories change as they are retold? Distinguish cultural meaning from factual confirmation.",
+    "Science discussion: what would count as convincing evidence of extraterrestrial life? Distinguish biosignatures, false positives and independent confirmation."
   ],
   "turns_per_topic": 4,
   "format": "discussion"

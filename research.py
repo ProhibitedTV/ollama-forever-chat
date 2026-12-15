@@ -26,7 +26,7 @@ CREATE TABLE IF NOT EXISTS research_segments(
 
 
 def canonical(url):
-    if not isinstance(url,str) or len(url)>1000:raise ValueError("Invalid source URL")
+    if not isinstance(url,str) or len(url)>1000 or any(c.isspace() or ord(c)<32 for c in url):raise ValueError("Invalid source URL")
     p=urlsplit(url)
     if p.scheme!="https" or p.netloc not in HOSTS or not p.path or p.username or p.password:
         raise ValueError("Source must be an approved HTTPS origin")

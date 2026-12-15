@@ -37,8 +37,11 @@ def parse(raw,source,*,now=None):
             if stamp.tzinfo is None:continue
             if not now-timedelta(days=45)<=stamp<=now+timedelta(days=1):continue
             # Keep only a short source excerpt. The host must paraphrase, not read it verbatim.
-            yield Brief(title[:180],source,item.findtext("link"),description[:450],
+            brief=Brief(title[:180],source,item.findtext("link"),description[:450],
                         "Science news",stamp.date().isoformat())
+            from urllib.parse import urlsplit
+            permitted={"NASA Science":{"science.nasa.gov","www.nasa.gov"},"NASA CNEOS":{"cneos.jpl.nasa.gov","www.jpl.nasa.gov"}}
+            if urlsplit(brief.url).hostname in permitted.get(source,set()):yield brief
         except (ValueError,TypeError,OverflowError):continue
 
 

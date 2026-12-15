@@ -24,7 +24,8 @@ class ResearchTests(unittest.TestCase):
         self.assertIn(STARTERS[0].title,prompts[0][1]["content"])
         self.assertIn(STARTERS[0].title,prompts[1][1]["content"])
         self.assertIn(STARTERS[1].title,prompts[2][1]["content"])
-        self.assertIn("NASA Science",prompts[0][0]["content"])
+        self.assertIn("NASA Science",prompts[0][1]["content"])
+        self.assertNotIn(STARTERS[0].evidence,prompts[0][0]["content"])
         current,_=self.store.snapshot(self.session)
         with self.store.connect() as db:
             self.assertEqual(assigned_topic(db,current,0),STARTERS[0].title)
@@ -55,3 +56,19 @@ class ResearchTests(unittest.TestCase):
         self.assertEqual(refresh(self.store,self.session,lambda b:True,fetch_feed=lambda u:raw,now=now),1)
         self.assertEqual(refresh(self.store,self.session,lambda b:True,fetch_feed=lambda u:raw,now=now),0)
         with self.assertRaises(ValueError):list(parse(b'<!DOCTYPE rss><rss/>',"NASA"))
+
+
+    def test_mailbox_at_boundary_does_not_displace_segment_assignment(self):
+        prompts=[]
+        run_session(self.store,self.session,lambda m,p:(prompts.append(p) or "A grounded observation"),
+                    lambda _:None,max_turns=2,research_topic=self.store.research_topic,
+                    caller_reply=lambda s,m:"Listener report" if s.next_turn==0 else None)
+        self.assertEqual(len(prompts),1)
+        self.assertIn(STARTERS[0].title,prompts[0][1]["content"])
+
+    def test_dashboard_reports_assigned_research_topic(self):
+        from dashboard import Dashboard
+        q=self.store.path.parent/"queue";q.mkdir()
+        current,_=self.store.snapshot(self.session)
+        self.store.research_topic(current)
+        self.assertEqual(Dashboard(self.store.path,q,self.session).snapshot(0)["topic"],STARTERS[0].title)

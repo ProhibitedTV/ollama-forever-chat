@@ -167,9 +167,17 @@ class LocalStationTests(unittest.TestCase):
         p=plan(self.d)
         hosts=next(s for s in p["manifest"]["services"] if s["role"]=="hosts")
         self.assertIn("--research",hosts["args"])
+        from programming import Program,Host
+        db=SessionStore(self.d["database"])
+        session=db.create("host-model","other","seed",Program((Host("Elias","Curious"),Host("Grant","Skeptic")),("fallback",))).id
+        self.d["session"]=session
+        default=plan(self.d)
+        self.assertIn("host-model",next(s for s in default["manifest"]["services"] if s["role"]=="research")["args"])
         p=plan(dict(self.d,research={"moderator_model":"local-review","interval":900}))
         roles={s["role"]:s["args"] for s in p["manifest"]["services"]}
         self.assertIn("research",roles)
         self.assertIn("local-review",roles["research"])
+        offline=plan(dict(self.d,research={"offline_only":True}))
+        self.assertNotIn("research",{s["role"] for s in offline["manifest"]["services"]})
         p=plan(dict(self.d,research=False))
         self.assertNotIn("--research",next(s for s in p["manifest"]["services"] if s["role"]=="hosts")["args"])

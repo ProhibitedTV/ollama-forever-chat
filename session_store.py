@@ -100,7 +100,7 @@ class SessionStore:
         segment,fallback,offset=session.program.segment(session.next_turn)
         with self.connect() as db:
             db.execute("BEGIN IMMEDIATE")
-            seed(db,session.id)
+            if not db.execute("SELECT 1 FROM research_briefs WHERE session_id=? LIMIT 1",(session.id,)).fetchone():seed(db,session.id)
             return assign(db,session.id,segment,fallback,boundary=offset==0)
 
     def append(self, session_id, expected_turn, text):

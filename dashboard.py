@@ -12,6 +12,7 @@ import wave
 from audio_mastering import SAMPLE_RATE, GAP_FRAMES
 from record_show import read_clip, copy_pcm
 from session_store import SessionStore
+from research import assigned_topic
 from caller_health import read as read_caller_health
 from station_health import read as read_station_health
 from station_supervisor import read as read_supervisor_health
@@ -50,8 +51,9 @@ class Dashboard:
             session = SessionStore.decode(row)
             history = db.execute("SELECT number, slot, text FROM turns WHERE session_id=? "
                                  "ORDER BY number DESC LIMIT 12", (self.session,)).fetchall()
+            topic=assigned_topic(db,session,session.next_turn)
+            topics={turn:assigned_topic(db,session,turn) for turn in range(cursor,min(session.next_turn,cursor+MAX_BUFFER))}
         hosts = ([h.name for h in session.program.hosts] if session.program else ["Agent A", "Agent B"])
-        topic = session.program.segment(session.next_turn)[1] if session.program else session.seed
         clips = []
         for turn in range(cursor, min(session.next_turn, cursor + MAX_BUFFER)):
             clip = read_clip(self.queue, self.session, turn)
@@ -59,7 +61,7 @@ class Dashboard:
                 break
             clips.append({"turn": turn, "agent": clip.agent, "caption": clip.caption,
                           "speaker": clip.speaker or hosts[0 if clip.agent == "A" else 1],
-                          "topic": session.program.segment(turn)[1] if session.program else session.seed,
+                          "topic": topics[turn],
                           "duration": clip.frames / SAMPLE_RATE,
                           "speech_duration": (clip.frames - GAP_FRAMES) / SAMPLE_RATE})
         health = None
