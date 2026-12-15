@@ -40,6 +40,7 @@ function show(data) {
   set("health", data.health ? "Service snapshot: " + data.health.state + " · " + data.health.updated_at : "No service snapshot");
   showCallerHealth(data);
   showStationHealth(data);
+  showSupervisor(data);
   const history = el("history");
   history.replaceChildren(...data.history.map(turn => {
     const li = document.createElement("li");
@@ -75,6 +76,15 @@ function showStationHealth(data) {
   set("obsRender",o?o.render_skipped:"—");
   set("obsOutput",o?o.output_skipped:"—");
   set("obsUptime",o?Math.floor(o.stream_duration_ms/60000)+" min":"—");
+}
+function showSupervisor(data) {
+  const h=data.supervisor_health;
+  set("supervisorHealth",!data.supervisor_health_configured?"Supervisor not configured":!h?"Supervisor telemetry unavailable":h.stale?"Supervisor telemetry stale · "+h.age_seconds+" s old":"Process status · "+h.age_seconds+" s old");
+  el("serviceList").replaceChildren(...(h&&!h.stale?h.services:[]).map(s=>{
+    const li=document.createElement("li");
+    li.textContent=s.role+" · "+s.state+" · "+s.restarts+" restart(s)"+(s.state==="backoff"?" · retry in "+s.retry_in_seconds+" s":s.state==="running"?" · "+Math.floor(s.uptime_seconds)+" s uptime":"")+(s.exit_code!==null?" · last exit "+s.exit_code:"");
+    return li;
+  }));
 }
 function schedule(id, delay=500) {
   if (id !== epoch || !running) return;

@@ -189,6 +189,8 @@ class Server(HTTPServer):
             self.console.worker.check()
         if self.health:
             self.health.publish()
+        if self.console.worker and self.console.worker.fault in ("worker_error","worker_timeout"):
+            raise KeyboardInterrupt
 
     def get_request(self):
         sock,addr=super().get_request()
@@ -313,11 +315,13 @@ def main():
         except KeyboardInterrupt:
             pass
         finally:
+            fault=console.worker.fault if console.worker else None
             if console.worker:
                 console.worker.close()
             if server.health:
                 server.health.publish(force=True)
+    return 75 if fault in ("worker_error","worker_timeout") else 0
 
 
 if __name__=="__main__":
-    main()
+    raise SystemExit(main())
