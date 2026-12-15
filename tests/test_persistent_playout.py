@@ -2,7 +2,7 @@ from queue import Queue
 from threading import Event
 from types import SimpleNamespace
 import unittest
-from persistent_playout import BLOCK,Prepared,Pump,ReferenceWriter,OutputPresentation
+from persistent_playout import BLOCK,Prepared,Pump,ReferenceWriter,OutputPresentation,Producer
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import wave
@@ -120,3 +120,45 @@ class PersistentPumpTests(unittest.TestCase):
         def fail(_):raise OSError("device")
         with self.assertRaises(OSError):self.pump.step(fail)
         self.assertEqual(self.pump.presentation,previous)
+
+    def test_retry_only_preparation_and_never_ack(self):
+        from unittest.mock import Mock
+        journal=Mock()
+        journal.acknowledge.side_effect=OSError("uncertain commit")
+        p=Producer(journal,".","ffmpeg")
+        item=Prepared(None,self.reserve,Event())
+        item.done.set()
+        p.prepare=Mock(side_effect=[OSError("temporary"),item])
+        p.stop=Mock()
+        p.stop.is_set.return_value=False
+        p.stop.wait.return_value=False
+        p.run()
+        self.assertEqual(p.retries,1)
+        self.assertEqual(p.prepare.call_count,2)
+        journal.acknowledge.assert_called_once()
+        self.assertTrue(p.failed.is_set())
+
+    def test_corrupt_event_not_retried(self):
+        from unittest.mock import Mock
+        p=Producer(Mock(),".","ffmpeg")
+        p.prepare=Mock(side_effect=ValueError("invalid audio"))
+        p.run()
+        self.assertEqual(p.retries,0)
+        self.assertTrue(p.failed.is_set())
+        p.prepare.assert_called_once()
+
+    def test_playout_health_stale_and_reserve(self):
+        from playout_health import Publisher,read
+        from datetime import datetime,timedelta
+        with TemporaryDirectory() as tmp:
+            path=Path(tmp)/"health.json"
+            producer=SimpleNamespace(state="retrying",retries=2)
+            p=Publisher(path,self.pump,producer)
+            self.pump.step(self.write)
+            self.assertTrue(p.publish_once())
+            d=read(path)
+            self.assertEqual(d["phase"],"reserve")
+            self.assertEqual(d["reserve_frames"],BLOCK)
+            self.assertEqual(d["retries"],2)
+            self.assertFalse(p.publish_once())
+            self.assertTrue(read(path,now=datetime.fromisoformat(d["updated_at"])+timedelta(seconds=6))["stale"])

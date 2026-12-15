@@ -15,6 +15,7 @@ from session_store import SessionStore
 from caller_health import read as read_caller_health
 from station_health import read as read_station_health
 from station_supervisor import read as read_supervisor_health
+from playout_health import read as read_playout_health
 
 ASSETS = Path(__file__).resolve().parent / "dashboard"
 MAX_BUFFER = 20
@@ -22,7 +23,7 @@ MAX_TURN = 10**12 - 1
 
 
 class Dashboard:
-    def __init__(self, db, queue, session, health=None, caller_health=None, station_health=None, supervisor_health=None):
+    def __init__(self, db, queue, session, health=None, caller_health=None, station_health=None, supervisor_health=None, playout_health=None):
         self.db = Path(db).expanduser().resolve()
         self.queue = Path(queue).expanduser().resolve()
         self.session = session
@@ -30,6 +31,7 @@ class Dashboard:
         self.caller_health = Path(caller_health).expanduser() if caller_health else None
         self.station_health = Path(station_health).expanduser() if station_health else None
         self.supervisor_health = Path(supervisor_health).expanduser() if supervisor_health else None
+        self.playout_health = Path(playout_health).expanduser() if playout_health else None
         if not self.queue.is_dir():
             raise ValueError("Queue directory must exist")
         self.snapshot(0)
@@ -78,6 +80,8 @@ class Dashboard:
                 "station_health_configured": self.station_health is not None,
                 "supervisor_health": read_supervisor_health(self.supervisor_health) if self.supervisor_health else None,
                 "supervisor_health_configured": self.supervisor_health is not None,
+                "playout_health": read_playout_health(self.playout_health) if self.playout_health else None,
+                "playout_health_configured": self.playout_health is not None,
                 "history": [{"turn": n, "agent": "AB"[s], "text": t[:4000]}
                             for n, s, t in reversed(history)], "health": health}
 
@@ -211,6 +215,7 @@ def main(argv=None):
     p.add_argument("--caller-health", type=Path, help="Aggregate caller telemetry JSON")
     p.add_argument("--station-health",type=Path,help="Read-only hardware/OBS telemetry JSON")
     p.add_argument("--supervisor-health",type=Path,help="Read-only service recovery telemetry JSON")
+    p.add_argument("--playout-health",type=Path,help="Persistent audio submission telemetry JSON")
     p.add_argument("--port", type=int, default=8765)
     p.add_argument("--tailscale-origin", help="Exact HTTPS .ts.net origin")
     p.add_argument("--tailscale-login", action="append", help="Allowed Serve user login; repeat for additional users")
@@ -221,7 +226,7 @@ def main(argv=None):
         tailnet = TailnetAccess(args.tailscale_origin,args.tailscale_login) if args.tailscale_origin else None
     except ValueError as exc:
         p.error(str(exc))
-    with Server(Dashboard(args.db, args.queue, args.session, args.health, args.caller_health, args.station_health, args.supervisor_health), args.port, tailnet) as server:
+    with Server(Dashboard(args.db, args.queue, args.session, args.health, args.caller_health, args.station_health, args.supervisor_health, args.playout_health), args.port, tailnet) as server:
         print(f"Dashboard backend: 127.0.0.1:{server.server_port}", flush=True)
         if tailnet:
             print(f"Private Serve origin expected: {tailnet.origin}", flush=True)
