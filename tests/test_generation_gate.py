@@ -1,4 +1,5 @@
 import json
+from contextlib import closing
 from pathlib import Path
 import sqlite3
 from tempfile import TemporaryDirectory
@@ -24,7 +25,7 @@ class GateTests(unittest.TestCase):
         self.session=SimpleNamespace(id="s",next_turn=4)
 
     def write(self,cursor,session="s"):
-        with sqlite3.connect(self.path) as db:
+        with closing(sqlite3.connect(self.path)) as db, db:
             db.execute("CREATE TABLE IF NOT EXISTS checkpoint(id INTEGER PRIMARY KEY,config TEXT,state TEXT)")
             db.execute("INSERT OR REPLACE INTO checkpoint VALUES(1,?,?)",(
                 json.dumps(dict(schema=1,session=session,queue=str(self.queue))),

@@ -246,6 +246,7 @@ class Pump:
         self.reserve_frames=0
         self.events=0
         self.underflows=0
+        self.speech_blocked=False
         self.presentation=None
         self.health_snapshot=None
         self.device_errors=0
@@ -263,14 +264,14 @@ class Pump:
 
     def step(self,write,frames=BLOCK):
         size=frames*4
-        if self.item is None:
+        if self.item is None and not self.speech_blocked:
             try:self.item=self.ready.get_nowait();self.pos=0
             except Empty:pass
         previous_pos=self.pos
         previous_reserve_pos=self.reserve_pos
         previous_reserve_frames=self.reserve_frames
         complete=None
-        if self.item is None:
+        if self.item is None or self.speech_blocked:
             phase,sequence,duration,elapsed=("reserve",None,len(self.reserve)//4/RATE,self.reserve_pos//4/RATE)
             raw=self.reserve_block(size)
         else:
@@ -296,11 +297,15 @@ class Pump:
             raise
         if self.reference:self.reference.submit(raw)
         self.frames+=frames
-        if underflow:self.underflows+=1
+        if underflow:
+            self.underflows+=1
+            # PortAudio accepted the write but reported uncertain delivery.
+            # Keep the selected event pending; reserve only until process exit.
+            self.speech_blocked=True
         # Only a successful write produces a snapshot. The first frame of a
         # mixed boundary block determines its phase (at most 20 ms ambiguity).
         self.presentation=(self.frames,monotonic(),phase,sequence,duration,elapsed)
-        if complete is not None:
+        if complete is not None and not self.speech_blocked:
             self.item=None
             self.pos=0
             self.events+=1
@@ -310,7 +315,7 @@ class Pump:
     def interrupt(self):
         """Replay an interrupted event from its beginning after device recovery."""
         self.device_errors+=1
-        if self.item is not None:
+        if self.item is not None and not self.speech_blocked:
             self.replayed_frames+=self.pos//4
             self.pos=0
 
@@ -319,6 +324,7 @@ class Pump:
                 "events_accepted":self.events,"device_underflows":self.underflows,
                 "partial_event_frames":self.pos//4 if self.item is not None else 0,
                 "device_errors":self.device_errors,"replayed_frames":self.replayed_frames,
+                "programming_blocked_after_underflow":self.speech_blocked,
                 "reconnect_wait_seconds":round(self.reconnect_wait_seconds,3)}
 
 

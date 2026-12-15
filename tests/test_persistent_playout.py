@@ -219,3 +219,35 @@ class PersistentPumpTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             run_output(self.pump,fail,BLOCK,OSError,wait=lambda _:None)
         self.assertEqual(len(opens),1)
+
+
+    def test_underflow_on_final_block_never_acknowledges(self):
+        item=Prepared(None,b"\x02\x00\x02\x00"*BLOCK,Event())
+        self.queue.put(item)
+        self.pump.step(lambda raw:True)
+        self.assertFalse(item.done.is_set())
+        self.assertTrue(self.pump.report()["programming_blocked_after_underflow"])
+        self.assertEqual(self.pump.events,0)
+        self.pump.step(self.write)
+        self.assertEqual(self.output,[self.reserve])
+        self.assertFalse(item.done.is_set())
+
+    def test_mid_event_underflow_blocks_remaining_program(self):
+        item=Prepared(None,b"\x02\x00\x02\x00"*(3*BLOCK),Event())
+        self.queue.put(item)
+        self.pump.step(self.write)
+        self.pump.step(lambda raw:True)
+        self.pump.step(self.write)
+        self.assertEqual(self.output[-1],self.reserve)
+        self.assertFalse(item.done.is_set())
+        self.assertEqual(self.pump.events,0)
+        self.assertEqual(self.pump.report()["partial_event_frames"],2*BLOCK)
+
+    def test_reserve_underflow_prevents_new_event_claim(self):
+        self.pump.step(lambda raw:True)
+        item=Prepared(None,b"\x02\x00\x02\x00"*BLOCK,Event())
+        self.queue.put(item)
+        self.pump.step(self.write)
+        self.assertEqual(self.output,[self.reserve])
+        self.assertEqual(self.queue.qsize(),1)
+        self.assertFalse(item.done.is_set())
