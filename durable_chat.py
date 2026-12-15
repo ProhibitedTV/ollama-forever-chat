@@ -37,7 +37,10 @@ def structured_messages(session, history, max_chars=12000, research=None):
                     'do not claim personal experience or treat unexplained as proof. Do not read URLs aloud. '
                     'Keep each turn to 20–50 spoken words. The research data appears in the user message.')
                 if brief.report_source:
-                    instructions += (" This is a public editorial lead from a civilian UFO organization, not an independently verified case. "
+                    instructions += (" This is late-night mystery radio: lead with the strange hook, build atmosphere without fabricating details, "
+                        "explore open questions and imaginative what-if scenarios clearly marked as speculation. Elias invites possibilities; "
+                        "Grant evaluates evidence with curiosity and humor, not ridicule. Do not force a mundane conclusion when the evidence is incomplete. "
+                        "This is a public editorial lead from a civilian UFO organization, not an independently verified case. "
                         "Attribute claims to MUFON, do not assert extraordinary conclusions, do not name private witnesses, "
                         "and do not invent specifics absent from the brief. If evidence is limited to a headline, say so.")
                 evidence=json.dumps({"source":brief.source,"published":brief.published,"evidence":brief.evidence},ensure_ascii=True)

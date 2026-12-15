@@ -21,16 +21,17 @@ class ResearchTests(unittest.TestCase):
         prompts=[]
         run_session(self.store,self.session,lambda m,p:(prompts.append(p) or "A grounded observation"),
                     lambda _:None,max_turns=3,research_topic=self.store.research_topic)
-        self.assertIn(STARTERS[0].title,prompts[0][1]["content"])
-        self.assertIn(STARTERS[0].title,prompts[1][1]["content"])
-        self.assertIn(STARTERS[1].title,prompts[2][1]["content"])
-        self.assertIn("NASA Science",prompts[0][1]["content"])
-        self.assertNotIn(STARTERS[0].evidence,prompts[0][0]["content"])
+        reports=[b for b in STARTERS if b.report_source]
+        self.assertIn(reports[0].title,prompts[0][1]["content"])
+        self.assertIn(reports[0].title,prompts[1][1]["content"])
+        self.assertIn(reports[1].title,prompts[2][1]["content"])
+        self.assertIn("MUFON public editorial",prompts[0][1]["content"])
+        self.assertNotIn(reports[0].evidence,prompts[0][0]["content"])
         current,_=self.store.snapshot(self.session)
         with self.store.connect() as db:
-            self.assertEqual(assigned_topic(db,current,0),STARTERS[0].title)
-            self.assertEqual(assigned_topic(db,current,2),STARTERS[1].title)
-        self.assertEqual(self.store.research_topic(current)[1],STARTERS[1])
+            self.assertEqual(assigned_topic(db,current,0),reports[0].title)
+            self.assertEqual(assigned_topic(db,current,2),reports[1].title)
+        self.assertEqual(self.store.research_topic(current)[1],reports[1])
 
     def test_midsegment_resume_retains_legacy_topic(self):
         self.store.append(self.session,0,"legacy")
@@ -38,7 +39,7 @@ class ResearchTests(unittest.TestCase):
         self.assertEqual(self.store.research_topic(current),("fallback",None))
         self.store.append(self.session,1,"legacy")
         current,_=self.store.snapshot(self.session)
-        self.assertEqual(self.store.research_topic(current)[1],STARTERS[0])
+        self.assertEqual(self.store.research_topic(current)[1],next(b for b in STARTERS if b.report_source))
 
     def test_url_and_title_dedup(self):
         with self.store.connect() as db:
@@ -64,19 +65,19 @@ class ResearchTests(unittest.TestCase):
                     lambda _:None,max_turns=2,research_topic=self.store.research_topic,
                     caller_reply=lambda s,m:"Listener report" if s.next_turn==0 else None)
         self.assertEqual(len(prompts),1)
-        self.assertIn(STARTERS[0].title,prompts[0][1]["content"])
+        self.assertIn(next(b.title for b in STARTERS if b.report_source),prompts[0][1]["content"])
 
     def test_dashboard_reports_assigned_research_topic(self):
         from dashboard import Dashboard
         q=self.store.path.parent/"queue";q.mkdir()
         current,_=self.store.snapshot(self.session)
         self.store.research_topic(current)
-        self.assertEqual(Dashboard(self.store.path,q,self.session).snapshot(0)["topic"],STARTERS[0].title)
+        self.assertEqual(Dashboard(self.store.path,q,self.session).snapshot(0)["topic"],next(b.title for b in STARTERS if b.report_source))
 
 
     def test_public_mufon_index_only_dated_heading_links(self):
         raw=b"""<html><h3><a href="/2026/12/10/strange-lights-case/">Strange lights case: photo analysis</a></h3>
-        <h3><a href="/2026/12/10/political-case/">UFO case in Congress</a></h3>
+        <h3><a href="/2026/12/10/political-case/">UFO case: buy tickets</a></h3>
         <h3><a href="https://report.andrus.ai/2026/12/10/report/">UFO case</a></h3>
         <h3><a href="/2020/12/10/old-case/">Old UFO case</a></h3>
         <a href="/2026/12/10/private-case/">Private UFO sighting</a></html>"""
@@ -98,3 +99,10 @@ class ResearchTests(unittest.TestCase):
         messages=structured_messages(current,[],research=(brief.title,brief))
         self.assertIn("not an independently verified case",messages[0]["content"])
         self.assertIn("MUFON public editorial",messages[1]["content"])
+
+    def test_strange_reports_get_two_slots_then_science(self):
+        prompts=[]
+        run_session(self.store,self.session,lambda m,p:(prompts.append(p) or "An observation"),lambda _:None,max_turns=6,research_topic=self.store.research_topic)
+        self.assertIn("MUFON public editorial",prompts[0][1]["content"])
+        self.assertIn("MUFON public editorial",prompts[2][1]["content"])
+        self.assertIn("NASA Science",prompts[4][1]["content"])

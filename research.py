@@ -78,6 +78,10 @@ STARTERS=(
           "MUFON's February 2022 public article describes a cluster of January sky-vortex reports that investigators attributed to Falcon 9 upper-stage fuel release. The article also describes other observations near the launch whose explanation was less certain at publication. Discuss why timing, perspective and launch records matter; do not claim the remaining observations are still unresolved today.","Reported case","2022-02-12"),
     Brief("The Alaska jellyfish case: what would photo analysis need?","MUFON public editorial","https://mufon.com/2026/11/22/mufon-presents-the-mufon-alaska-jellyfish-case-a-panel-discussion-with-our-photo-analysis-team/",
           "MUFON announced a photo-analysis panel about its Alaska jellyfish case in November 2026. The public announcement does not establish the object's identity or provide a verified explanation. Explore which original images, optics and environmental information would be needed. Do not invent the object's appearance or the panel's conclusions.","Reported case","2026-11-22"),
+    Brief("Can a green orb really communicate?","MUFON public editorial","https://mufon.com/2026/02/13/a-mufon-photo-analysis-is-this-green-orb-communicating-a-forensic-image-analysis-of-a-viral-uap-claim-by-seth-h-feinstein-mufon-photo-analyst/",
+          "A MUFON photo analyst examined apparent symbols in a viral green orb image and reported that camera processing and compression better explained the pattern than communication. Only compressed social media footage was available. Lead with the eerie apparent message, then explore the investigation and its limits.","Reported case","2026-02-13"),
+    Brief("Are the strangest UFO mysteries beneath the ocean?","MUFON public editorial","https://mufon.com/2026/11/22/the-briefing-room-with-richard-beckwith-nhi-hiding-in-the-abyss/",
+          "A November 2026 MUFON Briefing Room announcement explores speculative links between unidentified submerged objects and deep ocean anomalies. This is a discussion premise, not evidence of hidden bases or nonhuman technology. Explore the largely unseen ocean and what observations might distinguish an unusual craft from natural or human activity.","Reported case","2026-11-22"),
 )
 
 
@@ -110,7 +114,7 @@ def assign(db,session,segment,fallback,*,boundary):
         chosen=db.execute("""SELECT b.id,b.payload FROM research_briefs b
             WHERE b.session_id=? AND NOT EXISTS(SELECT 1 FROM research_segments s
                 WHERE s.session_id=b.session_id AND s.brief_id=b.id)
-            ORDER BY b.rowid LIMIT 1""",(session,)).fetchone()
+            ORDER BY CASE WHEN (json_extract(b.payload,'$.category')='Reported case')=? THEN 0 ELSE 1 END, b.rowid LIMIT 1""",(session,int(segment%3!=2))).fetchone()
     brief=Brief(**json.loads(chosen[1])) if chosen else None
     topic=brief.title if brief else fallback
     db.execute("INSERT INTO research_segments VALUES(?,?,?,?)",
