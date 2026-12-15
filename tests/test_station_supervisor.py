@@ -74,3 +74,62 @@ class SupervisorTests(unittest.TestCase):
                 with self.assertRaises(ValueError):load_config(path)
             path.write_text(json.dumps({"services":[{"role":"callers","args":["--autonomous"]}]}))
             self.assertEqual(load_config(path)[0].role,"callers")
+
+
+    def test_playout_watchdog_requires_own_advancing_heartbeat(self):
+        from datetime import datetime,timezone
+        from unittest.mock import Mock
+        with TemporaryDirectory() as root:
+            path=Path(root)/"playout.json"
+            c=Child(Spec("playout",(),1,path,4800000))
+            p=Mock(pid=123)
+            p.poll.return_value=None
+            launch=Mock(return_value=p)
+            c.tick(0,launch)
+            def heartbeat(pid,frames):
+                path.write_text(json.dumps(dict(schema="night-signal-playout-health-v1",
+                    updated_at=datetime.now(timezone.utc).isoformat(),phase="reserve",
+                    producer="preparing",pid=pid,frames=frames,reserve_frames=frames,
+                    events=0,underflows=0,retries=0)))
+            heartbeat(999,960)
+            c.tick(10,launch)
+            self.assertEqual(c.last_frames,0)
+            heartbeat(123,960)
+            c.tick(11,launch)
+            self.assertEqual(c.last_frames,960)
+            c.tick(30,launch)
+            self.assertEqual(c.state,"running")
+            c.tick(31,launch)
+            self.assertEqual(c.state,"terminating")
+            p.terminate.assert_called_once()
+            c.tick(36,launch)
+            p.kill.assert_called_once()
+            self.assertEqual(launch.call_count,1)
+            p.poll.return_value=-9
+            c.tick(37,launch)
+            self.assertEqual(c.state,"backoff")
+            self.assertEqual(c.exit_code,75)
+
+    def test_playout_watchdog_startup_grace(self):
+        from unittest.mock import Mock
+        with TemporaryDirectory() as root:
+            c=Child(Spec("playout",(),1,Path(root)/"missing.json",4800000))
+            p=Mock(pid=123);p.poll.return_value=None
+            c.tick(0,lambda _:p)
+            c.tick(119,lambda _:p)
+            self.assertEqual(c.state,"running")
+            c.tick(120,lambda _:p)
+            self.assertEqual(c.state,"terminating")
+
+    def test_playout_requires_bounded_off_air_config(self):
+        with TemporaryDirectory() as root:
+            path=Path(root)/"config.json"
+            health=str(Path(root)/"playout.json")
+            args=["--confirm-off-air","--playout-health",health,"--seconds","1800"]
+            def write(a):
+                path.write_text(json.dumps({"services":[{"role":"playout","args":a}]}))
+            write(args)
+            self.assertEqual(load_config(path)[0].target_frames,86400000)
+            for invalid in (args+["--reference","x.wav"],args[:-1]+["86400"],args[1:]):
+                write(invalid)
+                with self.assertRaises(ValueError):load_config(path)
