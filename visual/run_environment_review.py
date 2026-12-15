@@ -12,6 +12,11 @@ import struct
 import subprocess
 from time import monotonic
 
+if __package__:
+    from .compare_scene_integrity import compare
+else:
+    from compare_scene_integrity import compare
+
 HERE = Path(__file__).resolve().parent
 CAMERAS = ("CAM_WIDE", "CAM_ELIAS", "CAM_GRANT", "CAM_BREAK")
 
@@ -28,7 +33,8 @@ def command(blender, source, script, args):
 
 
 def build_steps(blender, source, root, *, photos=None, materials=None, optics=False,
-                glass=False, neon_intensity=.72, frame=1, engine="CYCLES", scale=100, samples=32):
+                glass=False, neon_intensity=.72, frame=1, engine="CYCLES", scale=100, samples=32,
+                rig_roots=(), require_rigs=False, audit_frames=()):
     """Return ordered commands and required outputs. Keep source paths absolute."""
     steps=[]
     current=source
@@ -37,6 +43,14 @@ def build_steps(blender, source, root, *, photos=None, materials=None, optics=Fa
         steps.append((name,command(blender,current,script,args),outputs))
         if next_source is not None:
             current=next_source
+    audit_enabled=bool(require_rigs or rig_roots or audit_frames)
+    audit_args=[arg for name in rig_roots for arg in ("--root",name)]
+    audit_args += [arg for f in audit_frames for arg in ("--frame",f)]
+    if require_rigs:
+        audit_args.append("--require-rigs")
+    if audit_enabled:
+        report=root/"integrity_before.json"
+        add("integrity_before","audit_scene_integrity.py",["--output",report]+audit_args,[report])
     out=root/"01_midnight.blend"
     add("01_midnight","refine_midnight_studio.py",
         ["--output",out]+(["--photos",photos] if photos else []),[out],out)
@@ -64,6 +78,9 @@ def build_steps(blender, source, root, *, photos=None, materials=None, optics=Fa
         out=root/"06_neon.blend"
         add("06_neon","refine_neon.py",["--output",out,"--intensity",neon_intensity],[out],out)
     final=current
+    if audit_enabled:
+        report=root/"integrity_after.json"
+        add("integrity_after","audit_scene_integrity.py",["--output",report]+audit_args,[report])
     settings=["--frame",frame,"--engine",engine,"--scale",scale,"--samples",samples]
     for name,blend in (("review_before",source),("review_after",final)):
         folder=root/name
@@ -111,7 +128,7 @@ def compare_reviews(before,after):
 
 def execute(blender,source,root,*,photos=None,materials=None,optics=False,
             glass=False,neon_intensity=.72,frame=1,engine="CYCLES",scale=100,samples=32,
-            timeout=1800,runner=subprocess.run):
+            timeout=1800,runner=subprocess.run,rig_roots=(),require_rigs=False,audit_frames=()):
     source=Path(source).resolve(strict=True)
     root=Path(root).resolve()
     if source.suffix.lower()!=".blend" or not source.is_file():
@@ -124,10 +141,11 @@ def execute(blender,source,root,*,photos=None,materials=None,optics=False,
         materials=Path(materials).resolve(strict=True)
     steps,final=build_steps(blender,source,root,photos=photos,materials=materials,
                             optics=optics,glass=glass,neon_intensity=neon_intensity,frame=frame,engine=engine,
-                            scale=scale,samples=samples)
+                            scale=scale,samples=samples,rig_roots=rig_roots,require_rigs=require_rigs,audit_frames=audit_frames)
     source_hash=digest(source)
     root.mkdir(parents=True,exist_ok=False)
     records=[]
+    integrity=None
     for name,argv,outputs in steps:
         log=root/(name+".log")
         started=monotonic()
@@ -142,6 +160,17 @@ def execute(blender,source,root,*,photos=None,materials=None,optics=False,
                                                    "sha256":digest(p)} for p in outputs]})
         if digest(source)!=source_hash:
             raise RuntimeError("Source blend changed during workflow")
+        if name=="integrity_after":
+            reports=[json.loads((root/("integrity_"+side+".json")).read_text(encoding="utf-8"))
+                     for side in ("before","after")]
+            for report,blend in zip(reports,(source,final)):
+                if report.get("source_sha256")!=digest(blend):
+                    raise ValueError("Integrity report does not match saved scene")
+            failures=compare(*reports,require_rigs=require_rigs)
+            if failures:
+                raise ValueError("Character integrity failed: "+"; ".join(failures))
+            integrity={"passed":True,"require_rigs":require_rigs,
+                       "before":"integrity_before.json","after":"integrity_after.json"}
     settings={"frame":frame,"engine":engine,"scale":scale,"samples":samples}
     before=verify_review(root/"review_before",source,**settings)
     after=verify_review(root/"review_after",final,**settings)
@@ -156,6 +185,7 @@ def execute(blender,source,root,*,photos=None,materials=None,optics=False,
             "photos_requested":bool(photos),"materials_requested":bool(materials),
             "optics_requested":optics,"glass_requested":glass,
             "neon_intensity":neon_intensity,"neon_verified":after.get("neon") if neon_intensity is not None else None,
+            "character_integrity":integrity,
             "native_review_complete":True,"visual_acceptance":"pending human inspection"}
     with (root/"completed.json").open("x",encoding="utf-8") as f:
         json.dump(result,f,indent=2)
@@ -175,6 +205,9 @@ def main():
     neon.add_argument("--neon-intensity",type=float,default=.72)
     neon.add_argument("--no-neon",action="store_true")
     p.add_argument("--frame",type=int,default=1)
+    p.add_argument("--rig-root",action="append",default=[],help="Additional exact rig root (repeatable)")
+    p.add_argument("--require-rigs",action="store_true",help="Reject scenes without two protected armatures and meshes")
+    p.add_argument("--audit-frame",type=int,action="append",default=[],help="Sample rig pose at this frame (repeatable)")
     p.add_argument("--engine",choices=("CYCLES","BLENDER_EEVEE_NEXT"),default="CYCLES")
     p.add_argument("--scale",type=int,choices=(50,100),default=100)
     p.add_argument("--samples",type=int,default=32)
@@ -186,7 +219,8 @@ def main():
     result=execute(blender,a.source,a.output,photos=a.photos,materials=a.materials,
                    optics=a.optics,glass=a.glass,neon_intensity=None if a.no_neon else a.neon_intensity,
                    frame=a.frame,engine=a.engine,
-                   scale=a.scale,samples=a.samples,timeout=a.timeout)
+                   scale=a.scale,samples=a.samples,timeout=a.timeout,
+                   rig_roots=a.rig_root,require_rigs=a.require_rigs,audit_frames=a.audit_frame)
     print(json.dumps(result,indent=2))
 
 

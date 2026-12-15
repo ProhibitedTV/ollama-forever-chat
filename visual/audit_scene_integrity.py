@@ -3,6 +3,7 @@
 This is not a visual review or proof of animation correctness.
 """
 import argparse
+import hashlib
 import json
 from pathlib import Path
 import sys
@@ -133,6 +134,8 @@ def main():
     scene=bpy.context.scene
     frames=sorted(set(a.frame or [scene.frame_start,(scene.frame_start+scene.frame_end)//2,scene.frame_end]))
     report=inspect(scene,a.root,frames)
+    with Path(bpy.data.filepath).open("rb") as f:
+        report["source_sha256"]=hashlib.file_digest(f,"sha256").hexdigest()
     a.output.parent.mkdir(parents=True,exist_ok=True)
     with a.output.open("x",encoding="utf-8") as f:
         json.dump(report,f,indent=2)

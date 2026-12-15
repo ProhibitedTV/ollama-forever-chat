@@ -37,6 +37,11 @@ class EnvironmentReviewTests(unittest.TestCase):
                 "frame":1,"engine":"CYCLES","cycles_samples":32,"exposure":0,
                 "view_transform":"AgX","blender":"fixture","shots":shots,
                 **({"neon":{"intensity":.72}} if source.name=="06_neon.blend" else {})}))
+        elif script=="audit_scene_integrity.py":
+            output.write_text(json.dumps({"schema":1,"source_sha256":digest(source),
+                "roots":["HOST_ELIAS","HOST_GRANT"],"signatures":{"rig":{"type":"ARMATURE"}},
+                "samples":[{"frame":1}],"frame_range":[1,10],"markers":[],
+                "external_assets":{"missing":[]},"protected_armature_count":2,"protected_mesh_count":2}))
         else:
             output.write_bytes(script.encode())
             if "--report" in args:
@@ -84,6 +89,43 @@ class EnvironmentReviewTests(unittest.TestCase):
             return result
         with self.assertRaises(ValueError):
             execute("blender",self.source,self.output,runner=runner)
+        self.assertFalse((self.output/"completed.json").exists())
+
+    def test_rig_audit_runs_before_render(self):
+        report=execute("blender",self.source,self.output,require_rigs=True,
+                       rig_roots=("Elias Rig","Grant Rig"),audit_frames=(1,8),runner=self.fake_runner)
+        self.assertTrue(report["character_integrity"]["passed"])
+        self.assertEqual(Path(self.commands[0][7]).name,"audit_scene_integrity.py")
+        self.assertIn("Elias Rig",self.commands[0])
+        self.assertEqual(Path(self.commands[-3][7]).name,"audit_scene_integrity.py")
+
+    def test_rig_change_stops_before_render(self):
+        def runner(argv,**kwargs):
+            result=self.fake_runner(argv,**kwargs)
+            args=argv[argv.index("--")+1:]
+            output=Path(args[args.index("--output")+1])
+            if output.name=="integrity_after.json":
+                data=json.loads(output.read_text())
+                data["signatures"]["rig"]["type"]="EMPTY"
+                output.write_text(json.dumps(data))
+            return result
+        with self.assertRaises(ValueError):
+            execute("blender",self.source,self.output,require_rigs=True,runner=runner)
+        self.assertFalse((self.output/"review_before").exists())
+        self.assertFalse((self.output/"completed.json").exists())
+
+    def test_wrong_scene_audit_rejected(self):
+        def runner(argv,**kwargs):
+            result=self.fake_runner(argv,**kwargs)
+            args=argv[argv.index("--")+1:]
+            output=Path(args[args.index("--output")+1])
+            if output.name=="integrity_after.json":
+                data=json.loads(output.read_text())
+                data["source_sha256"]="wrong"
+                output.write_text(json.dumps(data))
+            return result
+        with self.assertRaises(ValueError):
+            execute("blender",self.source,self.output,require_rigs=True,runner=runner)
         self.assertFalse((self.output/"completed.json").exists())
 
     def test_failed_stage_stops(self):
