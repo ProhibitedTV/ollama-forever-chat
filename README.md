@@ -1,14 +1,18 @@
-# Ollama Forever Chat
+# Ollama Talk Radio
 
-A local desktop application where two Ollama agents alternate replies indefinitely, with optional spoken output. Both agents may use the same model. No cloud account is required.
+An AM-style talk station built around two local AI hosts. It started as **Ollama Forever Chat**, a desktop experiment where two Ollama agents take turns talking. That mode still works, and no cloud account is required.
+
+**What works today:** the headless runner saves completed turns and can resume after a restart. The optional Qwen3-TTS worker gives the hosts distinct voices and queues finished clips. The offline recorder assembles those clips into a WAV with timed captions. It does not broadcast or play live audio.
+
+**Station direction:** let the text producer stay ahead of speech synthesis, then start playback only after a buffer of finished audio is ready. Measure that buffer in seconds of audio, not number of turns. A future on-air player can use a local station ID or music bed if the ready queue runs low. The next reliability test is a pacing and underrun rehearsal, not a public stream.
 
 ## Setup
 
 Install [Ollama](https://ollama.com/), Python 3.11 or newer with Tk, and at least one local model. On Debian/Ubuntu, Tk and optional speech may require `python3-tk` and `espeak-ng` (plus its shared libraries).
 
 ```sh
-git clone https://github.com/ProhibitedTV/ollama-forever-chat.git
-cd ollama-forever-chat
+git clone https://github.com/ProhibitedTV/ollama-talk-radio.git
+cd ollama-talk-radio
 python -m venv .venv
 ```
 
