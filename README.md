@@ -178,3 +178,15 @@ The finite recorder waits for the initial ready buffer, then reads the next clip
 A restart can repeat the same range or start a new recording at the report's next_turn using `--start`; no consumed files are deleted. The recorder is offline assembly, not wall-clock-paced playback: waiting for a new clip does not insert fabricated silence or advance media time. If a clip times out or fails validation, no completed recording directory is published. Use a new destination, a single writer, and an immutable queue. A hard kill may leave a hidden staging directory; remove it only after the process exits. Classic WAV size limits apply.
 
 Listen to the resulting local file and inspect its captions, levels and timing before proceeding toward live output. No OBS, Icecast, audio device or external stream is opened.
+
+## Private local playback dashboard
+
+With the continuous audio worker producing ready manifests, run:
+
+```sh
+python dashboard.py --db /path/to/sessions.sqlite3 --queue /path/to/session-profile-queue --session SESSION_ID --health /path/to/health.json
+```
+
+Open http://127.0.0.1:8765 on the same machine. Select a starting turn and a ready-audio duration (10 seconds by default; first-ready-clip mode is useful for short finite rehearsals). Playback waits for that duration at startup or after starvation, or starts when the 20-clip status window is full. It displays the currently playing topic and named speaker, falling back to the stored session names for legacy manifests. The producer cursor is separate from the playback cursor. Pause replays the current clip on restart; position is not durable across reloads.
+
+The dashboard is loopback-only, read-only, and unauthenticated. Do not expose it via a tunnel or reverse proxy. WAVs are validated before serving; queue status checks metadata rather than decoding all ready audio. Browser autoplay, audio routing, transition gaps and real-time pacing need native acceptance. No music mixing, gapless output, OBS, or Icecast connection is implemented here.
