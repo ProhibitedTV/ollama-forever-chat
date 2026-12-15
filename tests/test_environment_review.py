@@ -185,3 +185,21 @@ class EnvironmentReviewTests(unittest.TestCase):
         with self.assertRaises(FileExistsError):
             execute("blender",self.source,self.output,runner=self.fake_runner)
         self.assertEqual(self.commands,[])
+
+
+    def test_operator_detail_optional_stage(self):
+        result=execute("blender",self.source,self.output,operator_detail=True,runner=self.fake_runner)
+        self.assertTrue(result["operator_detail_requested"])
+        self.assertIn("04b_operator", [s["stage"] for s in result["stages"]])
+        self.assertEqual(result["final_blend"],"06_neon.blend")
+        self.assertTrue((self.output/"04b_operator.json").exists())
+
+    def test_console_layout_dimensions_and_orientation(self):
+        from visual.studio_console_layout import strips,connector_centers,validate
+        validate()
+        channels=strips()
+        self.assertEqual(len(channels),10)
+        self.assertEqual([s.label for s in channels[:3]],["ELIAS","GRANT","MAIL"])
+        self.assertTrue(all(s.fader_y>-.642 for s in channels))
+        self.assertEqual(sum(s.master for s in channels),2)
+        self.assertEqual(len(connector_centers()),9)

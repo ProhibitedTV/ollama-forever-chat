@@ -35,7 +35,7 @@ def command(blender, source, script, args):
 
 
 def build_steps(blender, source, root, *, photos=None, materials=None, optics=False,
-                glass=False, neon_intensity=.72, frame=1, engine="CYCLES", scale=100, samples=32,
+                glass=False, neon_intensity=.72, frame=1, engine="CYCLES", scale=100, samples=32, operator_detail=False,
                 rig_roots=(), require_rigs=False, audit_frames=(), cycles_device="CPU"):
     """Return ordered commands and required outputs. Keep source paths absolute."""
     steps=[]
@@ -65,6 +65,10 @@ def build_steps(blender, source, root, *, photos=None, materials=None, optics=Fa
     add("03_heritage","refine_heritage.py",["--output",out,"--report",report],[out,report],out)
     out=root/"04_closeups.blend"
     add("04_closeups","refine_closeups.py",["--output",out],[out],out)
+    if operator_detail:
+        out=root/"04b_operator.blend"
+        report=root/"04b_operator.json"
+        add("04b_operator","refine_operator_console.py",["--output",out,"--report",report],[out,report],out)
     if materials or optics:
         out=root/"05_photographic.blend"
         report=root/"05_photographic.json"
@@ -132,7 +136,7 @@ def compare_reviews(before,after):
 
 
 def execute(blender,source,root,*,photos=None,materials=None,optics=False,
-            glass=False,neon_intensity=.72,frame=1,engine="CYCLES",scale=100,samples=32,
+            glass=False,neon_intensity=.72,frame=1,engine="CYCLES",scale=100,samples=32,operator_detail=False,
             timeout=1800,runner=subprocess.run,rig_roots=(),require_rigs=False,audit_frames=(),cycles_device="CPU"):
     source=Path(source).resolve(strict=True)
     root=Path(root).resolve()
@@ -147,7 +151,7 @@ def execute(blender,source,root,*,photos=None,materials=None,optics=False,
     if materials:
         materials=Path(materials).resolve(strict=True)
     steps,final=build_steps(blender,source,root,photos=photos,materials=materials,
-                            optics=optics,glass=glass,neon_intensity=neon_intensity,frame=frame,engine=engine,
+                            optics=optics,glass=glass,neon_intensity=neon_intensity,frame=frame,engine=engine,operator_detail=operator_detail,
                             scale=scale,samples=samples,rig_roots=rig_roots,require_rigs=require_rigs,audit_frames=audit_frames,
                             cycles_device=cycles_device)
     source_hash=digest(source)
@@ -191,7 +195,7 @@ def execute(blender,source,root,*,photos=None,materials=None,optics=False,
             "final_blend":final.name,"final_sha256":digest(final),
             "stages":records,"review_settings":settings,
             "photos_requested":bool(photos),"materials_requested":bool(materials),
-            "optics_requested":optics,"glass_requested":glass,
+            "optics_requested":optics,"glass_requested":glass,"operator_detail_requested":operator_detail,
             "neon_intensity":neon_intensity,"neon_verified":after.get("neon") if neon_intensity is not None else None,
             "character_integrity":integrity,
             "native_review_complete":True,"visual_acceptance":"pending human inspection"}
@@ -209,6 +213,7 @@ def main():
     p.add_argument("--materials",type=Path)
     p.add_argument("--optics",action="store_true")
     p.add_argument("--glass",action="store_true")
+    p.add_argument("--operator-detail",action="store_true",help="Optional detailed console and headphones")
     neon=p.add_mutually_exclusive_group()
     neon.add_argument("--neon-intensity",type=float,default=.72)
     neon.add_argument("--no-neon",action="store_true")
@@ -226,7 +231,7 @@ def main():
     if not blender:
         raise FileNotFoundError("Blender executable not found; supply --blender")
     result=execute(blender,a.source,a.output,photos=a.photos,materials=a.materials,
-                   optics=a.optics,glass=a.glass,neon_intensity=None if a.no_neon else a.neon_intensity,
+                   optics=a.optics,glass=a.glass,operator_detail=a.operator_detail,neon_intensity=None if a.no_neon else a.neon_intensity,
                    frame=a.frame,engine=a.engine,
                    scale=a.scale,samples=a.samples,timeout=a.timeout,
                    rig_roots=a.rig_root,require_rigs=a.require_rigs,audit_frames=a.audit_frame,
