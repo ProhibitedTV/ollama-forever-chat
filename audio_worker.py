@@ -9,7 +9,7 @@ from time import sleep, monotonic
 
 from audio_mastering import GAP_FRAMES, SAMPLE_RATE, PROFILE, mastered_backend
 from audio_spool import AudioProfile, AudioSpool
-from qwen_voice import QwenVoice
+from speech_backend import make_speech, speech_defaults
 from session_store import SessionStore
 from speaker_guard import assert_committed,word_count
 
@@ -109,8 +109,9 @@ def main(argv=None):
     parser.add_argument("--session", required=True)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--model", required=True)
-    parser.add_argument("--device", default="cuda:0")
-    parser.add_argument("--language", default="English")
+    parser.add_argument("--backend", choices=("qwen","kokoro"), default="qwen")
+    parser.add_argument("--device")
+    parser.add_argument("--language")
     parser.add_argument("--voice-a", required=True)
     parser.add_argument("--voice-b", required=True)
     parser.add_argument("--poll", type=float, default=2)
@@ -119,7 +120,8 @@ def main(argv=None):
     try:
         store = SessionStore(args.db)
         store.snapshot(args.session)
-        backend = QwenVoice(args.model, args.device, args.language)
+        device, language, _, _ = speech_defaults(args.backend)
+        backend = make_speech(args.backend,args.model,args.device or device,args.language or language)
         profile = AudioProfile(backend.identity + ":" + PROFILE, args.voice_a, args.voice_b)
         spool = AudioSpool(args.output, args.session, profile)
         print(f"Audio queue: {spool.directory.resolve()}", file=sys.stderr, flush=True)

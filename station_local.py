@@ -16,7 +16,7 @@ import sys
 
 from audio_mastering import PROFILE
 from audio_spool import AudioProfile
-from qwen_voice import QwenVoice
+from speech_backend import make_speech, speech_defaults
 from station_scheduler import load_catalog
 from playout_journal import PlayoutJournal
 from programming import Program
@@ -26,7 +26,7 @@ import station_supervisor
 SCHEMA="night-signal-local-v1"
 REQUIRED={"schema","workspace","database","session","tts_model","music_catalog",
           "audio_device","audio_device_name","ffmpeg"}
-OPTIONAL={"seconds","tts_device","language","voice_a","voice_b","minimum_free_gib","mailbox","keep_event_audio","max_ahead_turns","research"}
+OPTIONAL={"seconds","tts_backend","tts_device","language","voice_a","voice_b","minimum_free_gib","mailbox","keep_event_audio","max_ahead_turns","research"}
 GIB=1024**3
 
 
@@ -86,12 +86,15 @@ def plan(d,*,environ=None):
     model_path=absolute(model,"tts_model")
     if not model_path.is_dir():raise ValueError("Local TTS model directory required")
     # Preserve the literal model string: it is part of the worker's profile key.
-    device=string(d.get("tts_device","cuda:0"),"tts_device")
-    if not re.fullmatch(r"cpu|cuda:[0-9]+",device):raise ValueError("Explicit CPU or CUDA device required")
-    language=string(d.get("language","English"),"language")
-    a=string(d.get("voice_a","Ryan"),"voice_a")
-    b=string(d.get("voice_b","Aiden"),"voice_b")
-    profile=AudioProfile(QwenVoice(model,device,language).identity+":"+PROFILE,a,b)
+    backend=string(d.get("tts_backend","qwen"),"tts_backend")
+    default_device,default_language,default_a,default_b=speech_defaults(backend)
+    device=string(d.get("tts_device",default_device),"tts_device")
+    language=string(d.get("language",default_language),"language")
+    a=string(d.get("voice_a",default_a),"voice_a")
+    b=string(d.get("voice_b",default_b),"voice_b")
+    if backend=="kokoro" and (a==b or not all(re.fullmatch(r"[ab][fm]_[a-z0-9_]+",v) for v in (a,b))):
+        raise ValueError("Choose two distinct English Kokoro voices")
+    profile=AudioProfile(make_speech(backend,model,device,language).identity+":"+PROFILE,a,b)
     catalog=absolute(d["music_catalog"],"music_catalog")
     cues=load_catalog(catalog)
     ffmpeg=absolute(d["ffmpeg"],"ffmpeg")
@@ -161,7 +164,7 @@ def plan(d,*,environ=None):
         add("voicemail",["--port","8769","--moderator-model",moderate,"--whisper-model-dir",str(whisper),"--whisper-device",wd])
         hosts+=["--caller-port","8769","--caller-moderator-model",moderate,"--caller-voicemail"]
     add("hosts",hosts)
-    add("tts",common+["--output",str(audio),"--model",model,"--device",device,"--language",language,"--voice-a",a,"--voice-b",b])
+    add("tts",common+["--output",str(audio),"--model",model,"--backend",backend,"--device",device,"--language",language,"--voice-a",a,"--voice-b",b])
     add("presentation",["--health",str(ph),"--port","8768"])
     add("dashboard",common+["--queue",str(queue),"--health",str(host_health),"--supervisor-health",str(sup_health),"--playout-health",str(ah),"--port","8765"])
     add("playout",["--journal",str(journal),"--queue",str(queue),"--session",session,

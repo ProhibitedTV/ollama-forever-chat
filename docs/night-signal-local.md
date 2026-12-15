@@ -89,3 +89,37 @@ python tts_probe.py --db PATH --session ID --output NEW_DIRECTORY --model MODEL_
 ```
 
 This starts only a finite audio worker, with no OBS or audio device connection. The first render includes lazy model load; the second uses the warm model. The independent sampler records total-device memory before starting and roughly every second during inference (query latency adds to cadence). It reports sampled peak, not true hardware high-water mark or process-exclusive VRAM; brief spikes may be missed. The deadline covers both turns and can overshoot by a bounded sample/termination delay. On timeout the worker is terminated, partial diagnostic logs and sampled VRAM remain in the dedicated directory. A successful two-turn benchmark is only a throughput diagnostic, not an unattended broadcast pass. No silent extension of the deadline and no cache reuse. Compare new render elapsed seconds with actual spoken seconds; report warm and cold separately, capture GPU baseline and sampled peak, inspect worker stderr for actual CUDA failures, and then run the separate private hour-long buffer rehearsal.
+
+
+### Kokoro CPU speech for Night Signal
+
+The example station config now selects Kokoro for fresh talk. Existing configs
+without a tts_backend key keep their original Qwen backend, device, and queue
+identity. This is a per-workspace selection, not a mid-show voice fallback.
+
+Create a separate Python 3.11+ environment and install
+`python -m pip install -r requirements-kokoro.txt`. Place the official files
+kokoro-v1.0.onnx and voices-v1.0.bin from
+https://github.com/thewh1teagle/kokoro-onnx/releases/tag/model-files-v1.1
+in the local tts_model directory. No files are fetched by the station.
+For the full-precision graph, SHA-256 is
+beb0d1848dee9a49da392cc3df26958d46cfa35d321edf434f52949153f0df3a and the
+voice-bank SHA-256 is
+bca610b8308e8d99f32e6fe4197e7ec01679264efed0cac9140fe9c29f1fbf7d.
+
+Use tts_backend=kokoro, tts_device=cpu, language=en-us and distinct voice
+IDs. The example maps Elias to am_michael and Grant to am_fenrir. The same
+24 kHz mastered speech and caption queue is used; the model, voice bank,
+voice IDs and language determine the new cache identity. For any backend or
+voice change use a fresh private workspace so the old playout journal is
+not reused. The Qwen example settings are tts_backend=qwen,
+tts_device=cuda:0, language=English, voice_a=Ryan and voice_b=Aiden,
+with its existing model directory. Optional caller transcription has its own
+dependencies. No public streaming settings are changed by this configuration.
+
+The two-turn native CPU check used the same accepted transcript as the Qwen
+reference, a fresh workspace, and the speech worker command from the read-only
+station plan. Under concurrent local Ollama generation, it produced 48.43
+seconds of speech in 24.88 seconds of worker wall time. Both clips decoded
+cleanly. This is a short private demonstration, not a full station soak or
+voice-quality approval.
