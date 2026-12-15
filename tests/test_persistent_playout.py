@@ -2,7 +2,10 @@ from queue import Queue
 from threading import Event
 from types import SimpleNamespace
 import unittest
-from persistent_playout import BLOCK,Prepared,Pump
+from persistent_playout import BLOCK,Prepared,Pump,ReferenceWriter
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import wave
 
 
 class PersistentPumpTests(unittest.TestCase):
@@ -36,3 +39,44 @@ class PersistentPumpTests(unittest.TestCase):
     def test_underflow_reported(self):
         self.pump.step(lambda _:True)
         self.assertEqual(self.pump.report()["device_underflows"],1)
+
+    def test_reference_contains_reserve_and_event_exactly(self):
+        with TemporaryDirectory() as tmp:
+            path=Path(tmp)/"reference.wav"
+            ref=ReferenceWriter(path)
+            ref.start()
+            pump=Pump(self.reserve,self.queue,ref)
+            pump.step(self.write)
+            item=Prepared(None,b"\x02\x00\x02\x00"*10,Event())
+            self.queue.put(item)
+            pump.step(self.write)
+            report=ref.finish(pump.frames)
+            self.assertEqual(report["frames"],BLOCK*2)
+            with wave.open(str(path),"rb") as f:
+                self.assertEqual(f.readframes(f.getnframes()),b"".join(self.output))
+
+    def test_reference_overflow_never_publishes(self):
+        with TemporaryDirectory() as tmp:
+            path=Path(tmp)/"reference.wav"
+            ref=ReferenceWriter(path,blocks=1)
+            ref.submit(self.reserve)
+            ref.submit(self.reserve)
+            ref.start()
+            self.assertIsNone(ref.finish(BLOCK*2))
+            self.assertFalse(path.exists())
+
+    def test_reference_frame_mismatch_never_publishes(self):
+        with TemporaryDirectory() as tmp:
+            path=Path(tmp)/"reference.wav"
+            ref=ReferenceWriter(path)
+            ref.start()
+            ref.submit(self.reserve)
+            self.assertIsNone(ref.finish(BLOCK+1))
+            self.assertFalse(path.exists())
+
+    def test_partial_event_not_acknowledged(self):
+        item=Prepared(None,b"\x02\x00\x02\x00"*(BLOCK*2),Event())
+        self.queue.put(item)
+        self.pump.step(self.write)
+        self.assertFalse(item.done.is_set())
+        self.assertEqual(self.pump.report()["partial_event_frames"],BLOCK)
