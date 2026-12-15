@@ -18,10 +18,11 @@ def read(path,*,now=None):
         with Path(path).open("rb") as f:raw=f.read(8193)
         if len(raw)>8192:return None
         d=json.loads(raw)
-        if (not isinstance(d,dict) or set(d)!={"schema","updated_at","phase","producer",*COUNTERS}
+        if (not isinstance(d,dict) or set(d) not in ({"schema","updated_at","phase","producer",*COUNTERS},{"schema","updated_at","phase","producer","pid",*COUNTERS})
                 or d["schema"]!=SCHEMA or d["phase"] not in PHASES or d["producer"] not in PRODUCER
                 or any(type(d[k]) is not int or not 0<=d[k]<=10**15 for k in COUNTERS)
-                or d["reserve_frames"]>d["frames"]):return None
+                or d["reserve_frames"]>d["frames"]
+                or ("pid" in d and (type(d["pid"]) is not int or not 0<d["pid"]<2**32))):return None
         stamp=datetime.fromisoformat(d["updated_at"])
         if stamp.tzinfo is None:return None
         age=((now or datetime.now(timezone.utc))-stamp).total_seconds()
@@ -47,7 +48,7 @@ class Publisher:
     def write(self,phase,snapshot):
         frames,_,_,reserve,events,underflows=snapshot or (0,0,"starting",0,0,0)
         data=dict(schema=SCHEMA,updated_at=datetime.now(timezone.utc).isoformat(),
-            phase=phase,producer=self.producer.state,frames=frames,reserve_frames=reserve,
+            phase=phase,producer=self.producer.state,pid=os.getpid(),frames=frames,reserve_frames=reserve,
             events=events,underflows=underflows,retries=self.producer.retries)
         tmp=None
         try:

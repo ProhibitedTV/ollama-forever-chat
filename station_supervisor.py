@@ -10,14 +10,15 @@ import subprocess
 import sys
 import tempfile
 from time import monotonic,sleep
+from playout_health import read as read_playout_health
 
 SCHEMA="night-signal-supervisor-v1"
 ROOT=Path(__file__).resolve().parent
 SCRIPTS={"hosts":"service.py","tts":"audio_worker.py","callers":"call_console.py",
-         "dashboard":"dashboard.py","telemetry":"station_health.py","voicemail":"voicemail.py"}
-STATES=("starting","running","backoff","stopped","exhausted","failed")
+         "dashboard":"dashboard.py","telemetry":"station_health.py","voicemail":"voicemail.py","playout":"persistent_playout.py"}
+STATES=("starting","running","backoff","stopped","exhausted","failed","terminating")
 # Host exit 1 represents permanent failure; retry only its documented temporary status.
-RETRY_CODES={"hosts":{75},"callers":{75},"tts":{1},"dashboard":{1},"telemetry":{1},"voicemail":{75}}
+RETRY_CODES={"hosts":{75},"callers":{75},"tts":{1},"dashboard":{1},"telemetry":{1},"voicemail":{75},"playout":{75}}
 
 
 @dataclass(frozen=True)
@@ -25,6 +26,8 @@ class Spec:
     role:str
     args:tuple
     retries:int=5
+    heartbeat:Path | None=None
+    target_frames:int=0
 
 
 def load_config(path):
@@ -47,7 +50,25 @@ def load_config(path):
             raise ValueError("Invalid service arguments")
         if role=="callers" and "--autonomous" not in args:
             raise ValueError("Supervised caller service must be autonomous")
-        specs.append(Spec(role,tuple(args),retries))
+        heartbeat=None
+        target_frames=0
+        if role=="playout":
+            # Require unambiguous flags; never use a fixed evidence WAV on restart.
+            if ("--confirm-off-air" not in args or "--reference" in args
+                    or any(a.startswith("--reference=") or a.startswith("--playout-health=")
+                           or a.startswith("--seconds=") for a in args)
+                    or args.count("--playout-health")!=1 or args.count("--seconds")!=1):
+                raise ValueError("Supervised playout requires explicit off-air health and seconds, no fixed reference")
+            try:
+                heartbeat=Path(args[args.index("--playout-health")+1])
+                seconds=int(args[args.index("--seconds")+1])
+            except (IndexError,ValueError):
+                raise ValueError("Invalid playout heartbeat or duration") from None
+            if not heartbeat.is_absolute() or not 10<=seconds<=3600:
+                raise ValueError("Use an absolute heartbeat path and bounded rehearsal duration")
+            heartbeat=heartbeat.resolve()
+            target_frames=seconds*48000
+        specs.append(Spec(role,tuple(args),retries,heartbeat,target_frames))
     if not specs:raise ValueError("At least one service required")
     if {"callers","voicemail"}<={s.role for s in specs}:
         raise ValueError("Choose either live callers or voicemail, not both")
@@ -64,6 +85,10 @@ class Child:
         self.restarts=0
         self.failures=0
         self.exit_code=None
+        self.last_frames=0
+        self.last_progress=None
+        self.termination_started=None
+        self.kill_sent=False
 
     def fail(self,now,code):
         self.exit_code=code
@@ -81,12 +106,37 @@ class Child:
         self.next_start=now+min(60,2**self.failures)
         self.state="backoff"
 
+    def watchdog(self,now):
+        if self.spec.heartbeat is None:return
+        data=read_playout_health(self.spec.heartbeat)
+        if (data and not data['stale'] and data.get('pid')==self.process.pid
+                and data['phase'] in ('speech','break','bumper','reserve')
+                and data['frames']>self.last_frames):
+            self.last_frames=data['frames']
+            self.last_progress=now
+        # Generous startup and finalization grace; ordinary stalls get 20 s.
+        grace=120 if self.last_frames==0 or self.last_frames>=self.spec.target_frames else 20
+        if now-self.last_progress>=grace:
+            self.state='terminating'
+            self.termination_started=now
+            try:self.process.terminate()
+            except OSError:pass
+
     def tick(self,now,launch):
         if self.process is not None:
             code=self.process.poll()
+            if self.state=='terminating':
+                if code is not None:
+                    self.fail(now,75)
+                elif now-self.termination_started>=5 and not self.kill_sent:
+                    self.kill_sent=True
+                    try:self.process.kill()
+                    except OSError:pass
+                return
             if code is None:
+                self.watchdog(now)
                 # A sustained healthy run resets consecutive failure budget.
-                if now-self.started>=600:self.failures=0
+                if now-self.started>=600 and self.state=='running' and (self.spec.heartbeat is None or now-self.last_progress<5):self.failures=0
                 return
             if now-self.started>=600:self.failures=0
             self.fail(now,code)
@@ -98,6 +148,10 @@ class Child:
         try:
             self.process=launch(self.spec)
             self.started=now
+            self.last_progress=now
+            self.last_frames=0
+            self.kill_sent=False
+            self.termination_started=None
             self.state="running"
         except OSError:
             # A missing executable or invalid working directory is configuration failure.
