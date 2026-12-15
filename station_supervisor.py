@@ -17,11 +17,11 @@ from supervisor_lease import acquire,LeaseBusy
 SCHEMA="night-signal-supervisor-v1"
 ROOT=Path(__file__).resolve().parent
 SCRIPTS={"hosts":"service.py","tts":"audio_worker.py","callers":"call_console.py",
-         "dashboard":"dashboard.py","telemetry":"station_health.py","voicemail":"voicemail.py","playout":"persistent_playout.py","presentation":"presentation.py"}
+         "dashboard":"dashboard.py","telemetry":"station_health.py","voicemail":"voicemail.py","playout":"persistent_playout.py","presentation":"presentation.py","research":"research_producer.py"}
 STATES=("starting","running","backoff","stopped","exhausted","failed","terminating")
 OUTCOMES={"completed":0,"degraded":1,"disk_guard":1,"interrupted":130,"supervisor_error":1}
 # Host exit 1 represents permanent failure; retry only its documented temporary status.
-RETRY_CODES={"hosts":{75},"callers":{75},"tts":{1},"dashboard":{1},"telemetry":{1},"voicemail":{75},"playout":{75},"presentation":{1}}
+RETRY_CODES={"hosts":{75},"callers":{75},"tts":{1},"dashboard":{1},"telemetry":{1},"voicemail":{75},"playout":{75},"presentation":{1},"research":{1}}
 
 
 @dataclass(frozen=True)

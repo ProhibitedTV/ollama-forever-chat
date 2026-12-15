@@ -5,6 +5,7 @@ from pathlib import Path
 import sqlite3
 import uuid
 from programming import Program
+from research import SCHEMA as RESEARCH_SCHEMA, seed, assign
 
 
 class SessionConflict(RuntimeError):
@@ -53,6 +54,7 @@ class SessionStore:
                     PRIMARY KEY(session_id, number)
                 );
             """)
+            db.executescript(RESEARCH_SCHEMA)
 
     @contextmanager
     def connect(self):
@@ -92,6 +94,14 @@ class SessionStore:
                 "ORDER BY number DESC LIMIT ?", (session_id, limit)
             ).fetchall()
         return self.decode(row), [Turn(*row) for row in reversed(rows)]
+
+    def research_topic(self,session):
+        if session.program is None:return session.seed,None
+        segment,fallback,offset=session.program.segment(session.next_turn)
+        with self.connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            seed(db,session.id)
+            return assign(db,session.id,segment,fallback,boundary=offset==0)
 
     def append(self, session_id, expected_turn, text):
         if not isinstance(text, str) or not text.strip():

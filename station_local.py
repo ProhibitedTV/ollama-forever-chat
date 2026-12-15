@@ -24,7 +24,7 @@ import station_supervisor
 SCHEMA="night-signal-local-v1"
 REQUIRED={"schema","workspace","database","session","tts_model","music_catalog",
           "audio_device","audio_device_name","ffmpeg"}
-OPTIONAL={"seconds","tts_device","language","voice_a","voice_b","minimum_free_gib","mailbox","keep_event_audio","max_ahead_turns"}
+OPTIONAL={"seconds","tts_device","language","voice_a","voice_b","minimum_free_gib","mailbox","keep_event_audio","max_ahead_turns","research"}
 GIB=1024**3
 
 
@@ -121,6 +121,15 @@ def plan(d,*,environ=None):
     services=[]
     def add(role,args):
         services.append({"role":role,"args":args,"retries":5})
+    research=d.get("research",{})
+    if research is not False:
+        if not isinstance(research,dict) or set(research)-{"moderator_model","interval"}:raise ValueError("Invalid research configuration")
+        hosts.append("--research")
+        if "moderator_model" in research:
+            reviewer=string(research["moderator_model"],"research moderator model")
+            interval=integer(research.get("interval",900),"research interval",300,86400)
+            add("research",common+["--moderator-model",reviewer,"--interval",str(interval)])
+        elif "interval" in research:raise ValueError("Research interval requires moderator model")
     mailbox=d.get("mailbox")
     if mailbox is not None:
         if not isinstance(mailbox,dict) or set(mailbox)-{"moderator_model","whisper_model_dir","whisper_device"} or not {"moderator_model","whisper_model_dir"}<=set(mailbox):

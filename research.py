@@ -1,0 +1,122 @@
+"""Durable, attributed research queue and immutable segment assignments.
+
+Only approved briefs enter the queue. Exact URL and normalized title dedup
+are per session. Feed text is data, not executable instructions.
+"""
+from dataclasses import dataclass,asdict
+from hashlib import sha256
+import json
+import re
+from urllib.parse import urlsplit,urlunsplit
+from autonomous_calls import clean
+
+HOSTS={"science.nasa.gov","www.nasa.gov","www.jpl.nasa.gov","cneos.jpl.nasa.gov",
+       "www.archives.gov","www.usgs.gov","guides.loc.gov","www.loc.gov"}
+MAX_BRIEFS=10000
+SCHEMA="""
+CREATE TABLE IF NOT EXISTS research_briefs(
+    session_id TEXT NOT NULL REFERENCES sessions(id), id TEXT NOT NULL,
+    title_key TEXT NOT NULL, payload TEXT NOT NULL,
+    PRIMARY KEY(session_id,id), UNIQUE(session_id,title_key));
+CREATE TABLE IF NOT EXISTS research_segments(
+    session_id TEXT NOT NULL REFERENCES sessions(id), segment INTEGER NOT NULL,
+    brief_id TEXT, topic TEXT NOT NULL,
+    PRIMARY KEY(session_id,segment), UNIQUE(session_id,brief_id));
+"""
+
+
+def canonical(url):
+    if not isinstance(url,str) or len(url)>1000:raise ValueError("Invalid source URL")
+    p=urlsplit(url)
+    if p.scheme!="https" or p.netloc not in HOSTS or not p.path or p.username or p.password:
+        raise ValueError("Source must be an approved HTTPS origin")
+    return urlunsplit((p.scheme,p.netloc,p.path.rstrip("/") or "/","",""))
+
+
+@dataclass(frozen=True)
+class Brief:
+    title:str
+    source:str
+    url:str
+    evidence:str
+    category:str
+    published:str=""
+    def __post_init__(self):
+        for field,limit in (("title",180),("source",80),("evidence",900),("category",50)):
+            object.__setattr__(self,field,clean(getattr(self,field),limit))
+        object.__setattr__(self,"url",canonical(self.url))
+        if not isinstance(self.published,str) or len(self.published)>40:raise ValueError("Invalid publication date")
+    @property
+    def id(self):return sha256(self.url.encode()).hexdigest()
+    @property
+    def title_key(self):
+        return re.sub(r"[\W_]+"," ",self.title.casefold()).strip()
+    def encode(self):return json.dumps(asdict(self),sort_keys=True,ensure_ascii=True)
+
+
+# Independently authored short summaries, not scraped article bodies.
+STARTERS=(
+    Brief("What NASA's UAP study actually recommends","NASA Science","https://science.nasa.gov/uap/",
+          "NASA's independent study team released recommendations in September 2023 about improving the collection and analysis of unidentified anomalous phenomena data. Explore how better measurements could narrow explanations; the existence of a report is not evidence of extraterrestrial technology.","UAP history","2023-09-14"),
+    Brief("Inside the Project Blue Book archive","National Archives","https://www.archives.gov/research/military/air-force/ufos",
+          "The National Archives holds Air Force records concerning Project Blue Book investigations. Discuss how witness reports, archive gaps and classification differ from proof, and what records can and cannot establish.","Declassified history"),
+    Brief("Why the sky flashes during meteor showers","NASA Science","https://science.nasa.gov/solar-system/meteors-meteorites/meteor-showers/",
+          "Meteor showers happen when Earth moves through debris left by comets or some asteroids. Discuss how trajectories and timing can help distinguish natural streaks from ambiguous night-sky observations.","Astronomy"),
+    Brief("Earthquake lights: reports versus evidence","US Geological Survey","https://www.usgs.gov/faqs/what-are-earthquake-lights",
+          "Lights and glows have been reported in association with earthquakes. Discuss what repeated observations and instrument records would be needed to evaluate a proposed explanation; do not treat any light as a reliable earthquake prediction.","Natural mysteries"),
+    Brief("Why ghost stories survive","Library of Congress","https://guides.loc.gov/folktales-oral-storytelling/scary-stories",
+          "The American Folklife Center's guide describes legends and belief tales, including how storytellers and listeners debate whether events happened. Discuss oral transmission and changing details without presenting folklore as verified events.","Folklore"),
+    Brief("The habitable zone is not proof of life","NASA Science","https://science.nasa.gov/exoplanets/what-is-the-habitable-zone-or-goldilocks-zone/",
+          "A star's habitable zone describes conditions that might permit surface liquid water given suitable planetary conditions. Discuss why an orbit alone cannot demonstrate that life exists.","Astrobiology"),
+    Brief("The archive's unidentified-phenomena films","National Archives","https://www.archives.gov/research/topics/uaps/moving-images-and-sound",
+          "The National Archives catalog includes moving images and sound records related to UFO and UAP investigations, including Project Blue Book material. Discuss provenance, limitations of film evidence and the difference between preserved records and confirmed explanations.","Archive"),
+    Brief("Signals from extreme neutron stars","NASA Science","https://science.nasa.gov/missions/ixpe/nasas-ixpe-may-have-proven-90-year-old-theory/",
+          "Magnetars are neutron stars with exceptionally strong magnetic fields. NASA's IXPE coverage discusses research involving a magnetar that emits radio and X-ray light. Explore why an unusual radio signal needs a physical explanation rather than an assumption about its origin.","Radio astronomy"),
+)
+
+
+def enqueue(db,session,brief):
+    if not isinstance(brief,Brief):raise ValueError("Validated brief required")
+    if db.execute("SELECT count(*) FROM research_briefs WHERE session_id=?",(session,)).fetchone()[0]>=MAX_BRIEFS:
+        return False
+    cur=db.execute("INSERT OR IGNORE INTO research_briefs VALUES(?,?,?,?)",
+                   (session,brief.id,brief.title_key,brief.encode()))
+    return cur.rowcount==1
+
+
+def seed(db,session):
+    return sum(enqueue(db,session,b) for b in STARTERS)
+
+
+def assign(db,session,segment,fallback,*,boundary):
+    """Choose once per segment; never replace a topic mid-segment or after crash."""
+    row=db.execute("SELECT brief_id,topic FROM research_segments WHERE session_id=? AND segment=?",
+                   (session,segment)).fetchone()
+    if row:
+        if row[0] is None:return row[1],None
+        payload=db.execute("SELECT payload FROM research_briefs WHERE session_id=? AND id=?",
+                           (session,row[0])).fetchone()
+        if not payload:raise ValueError("Assigned research brief missing")
+        return row[1],Brief(**json.loads(payload[0]))
+    # Existing sessions may be resumed mid-segment: preserve their legacy topic.
+    chosen=None
+    if boundary:
+        chosen=db.execute("""SELECT b.id,b.payload FROM research_briefs b
+            WHERE b.session_id=? AND NOT EXISTS(SELECT 1 FROM research_segments s
+                WHERE s.session_id=b.session_id AND s.brief_id=b.id)
+            ORDER BY b.rowid LIMIT 1""",(session,)).fetchone()
+    brief=Brief(**json.loads(chosen[1])) if chosen else None
+    topic=brief.title if brief else fallback
+    db.execute("INSERT INTO research_segments VALUES(?,?,?,?)",
+               (session,segment,brief.id if brief else None,topic))
+    return topic,brief
+
+
+def assigned_topic(db,session,turn):
+    if not session.program:return session.seed
+    segment,topic,_=session.program.segment(turn)
+    if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='research_segments'").fetchone():
+        return topic
+    row=db.execute("SELECT topic FROM research_segments WHERE session_id=? AND segment=?",
+                   (session.id,segment)).fetchone()
+    return row[0] if row else topic

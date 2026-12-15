@@ -1,0 +1,57 @@
+from datetime import datetime,timezone
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import unittest
+
+from programming import Program,Host
+from research import STARTERS,Brief,enqueue,assigned_topic
+from research_producer import parse,refresh
+from session_store import SessionStore
+from durable_chat import run_session
+
+
+class ResearchTests(unittest.TestCase):
+    def setUp(self):
+        t=TemporaryDirectory();self.addCleanup(t.cleanup)
+        self.store=SessionStore(Path(t.name)/"session.db")
+        program=Program((Host("Elias","Curious"),Host("Grant","Skeptic")),("fallback",),2)
+        self.session=self.store.create("a","b","seed",program).id
+
+    def test_durable_distinct_segment_assignments_and_prompt(self):
+        prompts=[]
+        run_session(self.store,self.session,lambda m,p:(prompts.append(p) or "A grounded observation"),
+                    lambda _:None,max_turns=3,research_topic=self.store.research_topic)
+        self.assertIn(STARTERS[0].title,prompts[0][1]["content"])
+        self.assertIn(STARTERS[0].title,prompts[1][1]["content"])
+        self.assertIn(STARTERS[1].title,prompts[2][1]["content"])
+        self.assertIn("NASA Science",prompts[0][0]["content"])
+        current,_=self.store.snapshot(self.session)
+        with self.store.connect() as db:
+            self.assertEqual(assigned_topic(db,current,0),STARTERS[0].title)
+            self.assertEqual(assigned_topic(db,current,2),STARTERS[1].title)
+        self.assertEqual(self.store.research_topic(current)[1],STARTERS[1])
+
+    def test_midsegment_resume_retains_legacy_topic(self):
+        self.store.append(self.session,0,"legacy")
+        current,_=self.store.snapshot(self.session)
+        self.assertEqual(self.store.research_topic(current),("fallback",None))
+        self.store.append(self.session,1,"legacy")
+        current,_=self.store.snapshot(self.session)
+        self.assertEqual(self.store.research_topic(current)[1],STARTERS[0])
+
+    def test_url_and_title_dedup(self):
+        with self.store.connect() as db:
+            self.assertTrue(enqueue(db,self.session,STARTERS[0]))
+            self.assertFalse(enqueue(db,self.session,STARTERS[0]))
+            b=Brief(STARTERS[0].title,"NASA","https://science.nasa.gov/other/","Evidence","Science")
+            self.assertFalse(enqueue(db,self.session,b))
+        with self.assertRaises(ValueError):Brief("Title","Fake","https://evil.example/","Evidence","Science")
+
+    def test_feed_only_relevant_fresh_items_and_review(self):
+        raw=b"""<rss><channel><item><title>New meteor research</title><link>https://science.nasa.gov/meteor-test/</link><description>Researchers observe a meteor trail.</description><pubDate>Mon, 14 Dec 2026 12:00:00 GMT</pubDate></item><item><title>Old comet</title><link>https://science.nasa.gov/old/</link><description>Comet research.</description><pubDate>Mon, 14 Dec 2020 12:00:00 GMT</pubDate></item></channel></rss>"""
+        now=datetime(2026,12,15,tzinfo=timezone.utc)
+        self.assertEqual(len(list(parse(raw,"NASA Science",now=now))),1)
+        self.assertEqual(refresh(self.store,self.session,lambda b:False,fetch_feed=lambda u:raw,now=now),0)
+        self.assertEqual(refresh(self.store,self.session,lambda b:True,fetch_feed=lambda u:raw,now=now),1)
+        self.assertEqual(refresh(self.store,self.session,lambda b:True,fetch_feed=lambda u:raw,now=now),0)
+        with self.assertRaises(ValueError):list(parse(b'<!DOCTYPE rss><rss/>',"NASA"))

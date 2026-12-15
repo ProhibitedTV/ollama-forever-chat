@@ -46,7 +46,7 @@ class Health:
 
 
 def serve(store, session_id, health, emit, generate=stream_chat_response,
-          policy=RetryPolicy(), wait=None, max_turns=None, caller_reply=None, playout_gate=None):
+          policy=RetryPolicy(), wait=None, max_turns=None, caller_reply=None, playout_gate=None, research=False):
     """Run an existing session, returning a supervisor-friendly exit status.
 
     The database is authoritative if a process dies during a health update or
@@ -85,7 +85,8 @@ def serve(store, session_id, health, emit, generate=stream_chat_response,
 
     try:
         run_session(store, session_id, with_retry, committed, max_turns=max_turns,
-                    caller_reply=caller_reply,before_turn=admit if playout_gate is not None else None)
+                    caller_reply=caller_reply,before_turn=admit if playout_gate is not None else None,
+                    research_topic=store.research_topic if research else None)
         return finish("stopped", 0)
     except KeyboardInterrupt:
         return finish("stopped", 0, "signal")
@@ -119,6 +120,7 @@ def main(argv=None):
     parser.add_argument("--playout-journal",type=Path)
     parser.add_argument("--playout-queue",type=Path)
     parser.add_argument("--max-ahead-turns",type=int,default=12)
+    parser.add_argument("--research",action="store_true",help="Use durable sourced programming briefs")
     args = parser.parse_args(argv)
     if (args.playout_journal is None)!=(args.playout_queue is None) or not 4<=args.max_ahead_turns<=100:
         parser.error("Generation gate requires journal and queue, with 4–100 maximum turns")
@@ -151,7 +153,7 @@ def main(argv=None):
             playout_gate=PlayoutGate(args.playout_journal,args.playout_queue,args.session,args.max_ahead_turns)
         result = serve(store, args.session, health, emit,
                        policy=RetryPolicy(retries=args.retries), max_turns=args.turns,
-                       caller_reply=caller_reply,playout_gate=playout_gate)
+                       caller_reply=caller_reply,playout_gate=playout_gate,research=args.research)
         print(f"Service exited with status {result}", file=sys.stderr, flush=True)
         return result
     except KeyboardInterrupt:

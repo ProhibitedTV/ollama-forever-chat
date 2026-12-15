@@ -161,3 +161,15 @@ class LocalStationTests(unittest.TestCase):
         pin_output(j,p["output"])
         p["output"].rmdir()
         with self.assertRaisesRegex(ValueError,"recording directory missing"):plan(self.d)
+
+
+    def test_research_is_default_and_optional_feed_worker(self):
+        p=plan(self.d)
+        hosts=next(s for s in p["manifest"]["services"] if s["role"]=="hosts")
+        self.assertIn("--research",hosts["args"])
+        p=plan(dict(self.d,research={"moderator_model":"local-review","interval":900}))
+        roles={s["role"]:s["args"] for s in p["manifest"]["services"]}
+        self.assertIn("research",roles)
+        self.assertIn("local-review",roles["research"])
+        p=plan(dict(self.d,research=False))
+        self.assertNotIn("--research",next(s for s in p["manifest"]["services"] if s["role"]=="hosts")["args"])
