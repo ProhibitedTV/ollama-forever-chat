@@ -3,23 +3,35 @@ import argparse
 import hmac
 from http.server import BaseHTTPRequestHandler, HTTPServer
 import json
+import os
 from pathlib import Path
 from secrets import token_urlsafe
 
 from caller_waiting_room import WaitingRoom
 from caller_audio_review import AudioReview, MAX_WAV
+from autonomous_calls import AutonomousCalls, OllamaModerator
+from caller_worker import CallWorker
 
 ASSETS=Path(__file__).resolve().parent/"call_console"
 MAX_JSON=8192
 
 
 class Console:
-    def __init__(self, room=None):
+    def __init__(self, room=None, *, moderator=None, transcribe=None, host_key=None):
         self.room=room if room is not None else WaitingRoom()
         self.review=AudioReview(self.room)
         self.producer_key=token_urlsafe(32)
         self.invite_key=token_urlsafe(32)
         self.tokens={}
+        self.auto=None
+        self.worker=None
+        self.host_key=None
+        if moderator is not None or transcribe is not None or host_key is not None:
+            if not isinstance(host_key,str) or len(host_key)<32 or len(host_key)>200 or not host_key.isascii():
+                raise ValueError("Set a distinct private host bearer key (32+ ASCII characters)")
+            self.auto=AutonomousCalls(self.room,self.review,moderator,transcribe)
+            self.worker=CallWorker(self.auto)
+            self.host_key=host_key
 
     @staticmethod
     def matches(a,b):
@@ -39,6 +51,16 @@ class Console:
     def dispatch(self,path,key,data):
         with self.room.lock:
             self.prune()
+            if self.worker:
+                self.worker.check()
+            if path=="/api/mode":
+                return {"autonomous":self.auto is not None}
+            if path=="/api/host/next":
+                if self.auto is None or not self.matches(key,self.host_key):
+                    raise PermissionError("Host authorization required")
+                turn=self.auto.take_turn()
+                return {"turn":None if not turn else {"id":turn.utterance_id,
+                            "topic":turn.topic,"summary":turn.summary}}
             if path=="/api/join":
                 if not self.matches(key,self.invite_key):
                     raise PermissionError("Invitation required")
@@ -66,6 +88,19 @@ class Console:
             if not self.matches(key,self.producer_key):
                 raise PermissionError("Producer authorization required")
             action=path.removeprefix("/api/producer/")
+            if self.auto is not None:
+                if action=="status":
+                    return {"autonomous":True,"enabled":self.room.enabled,
+                            "worker":self.worker.check(),"stats":dict(self.auto.stats),
+                            "calls":[],"clip":None}
+                if action=="enable" and data.get("enabled") is False:
+                    self.worker.trip("operator_stop")
+                    self.prune()
+                    return {"ok":True}
+                if action=="dump":
+                    self.auto.discard()
+                    return {"ok":True}
+                raise PermissionError("Manual caller operations disabled in autonomous mode")
             if action=="status":
                 clip=self.review.preview()
                 return {"enabled":self.room.enabled,
@@ -110,6 +145,10 @@ class Server(HTTPServer):
     def __init__(self,console,port=8766):
         self.console=console
         super().__init__(("127.0.0.1",port),Handler)
+
+    def service_actions(self):
+        if self.console.worker:
+            self.console.worker.check()
 
     def get_request(self):
         sock,addr=super().get_request()
@@ -194,16 +233,33 @@ class Handler(BaseHTTPRequestHandler):
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument("--port",type=int,default=8766)
+    p.add_argument("--autonomous",action="store_true")
+    p.add_argument("--moderator-model")
+    p.add_argument("--whisper-model-dir",type=Path)
+    p.add_argument("--whisper-device",choices=("cpu","cuda"),default="cpu")
     a=p.parse_args()
-    console=Console()
+    if a.autonomous:
+        if not a.moderator_model or not a.whisper_model_dir:
+            p.error("Autonomous mode needs explicit local moderator and Whisper model")
+        from caller_transcription import LocalWhisper
+        console=Console(moderator=OllamaModerator(a.moderator_model),
+                        transcribe=LocalWhisper(a.whisper_model_dir,a.whisper_device),
+                        host_key=os.environ.get("NIGHT_SIGNAL_HOST_KEY"))
+    else:
+        console=Console()
     with Server(console,a.port) as server:
         print(f"Private rehearsal: http://127.0.0.1:{server.server_port}",flush=True)
         print("Producer key:",console.producer_key,flush=True)
         print("Caller invitation:",console.invite_key,flush=True)
+        if console.worker:
+            console.worker.start()
         try:
             server.serve_forever()
         except KeyboardInterrupt:
             pass
+        finally:
+            if console.worker:
+                console.worker.close()
 
 
 if __name__=="__main__":

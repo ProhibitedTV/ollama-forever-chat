@@ -169,6 +169,12 @@ class AutonomousCalls:
             self._count[clip.caller_id]=self._count.get(clip.caller_id,0)+1
             self.stats["turns"]+=1
 
+    def discard(self):
+        """Revoke pending summary and audio, including an in-flight moderation result."""
+        with self.room.lock:
+            self._turn=None
+            self.review.dump()
+
     def take_turn(self):
         """One-time private host handoff, never includes raw speech or alias."""
         with self.room.lock:

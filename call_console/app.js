@@ -86,3 +86,5 @@ action("reject","producerMessage",async()=>{await api("producer/decide",producer
 action("take","producerMessage",async()=>{
     const blob=await api("producer/take",producer(),selection());await refresh();play(blob);
 });
+
+api("mode","").then(mode=>{if(mode.autonomous){el("producerDesk").hidden=true;el("callerMessage").textContent="Autonomous screening enabled. Join and refresh your status.";}}).catch(()=>{});
