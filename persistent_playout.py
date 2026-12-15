@@ -11,7 +11,7 @@ import os
 import sqlite3
 import subprocess
 from threading import Event, Thread
-from time import monotonic
+from time import monotonic,sleep
 from presentation import Presentation
 from playout_health import Publisher as HealthPublisher
 import tempfile
@@ -239,6 +239,8 @@ class Pump:
         self.reserve_frames=0
         self.events=0
         self.underflows=0
+        self.device_failures=0
+        self.reconnects=0
         self.presentation=None
         self.health_snapshot=None
 
@@ -256,6 +258,9 @@ class Pump:
         if self.item is None:
             try:self.item=self.ready.get_nowait();self.pos=0
             except Empty:pass
+        # Snapshot mutable cursors before assembling the next block. The queue
+        # item stays claimed, but an unsuccessful write cannot consume it.
+        before=(self.pos,self.reserve_pos,self.reserve_frames)
         complete=None
         if self.item is None:
             phase,sequence,duration,elapsed=("reserve",None,len(self.reserve)//4/RATE,self.reserve_pos//4/RATE)
@@ -272,7 +277,11 @@ class Pump:
             if self.pos==len(self.item.pcm):
                 complete=self.item
                 if len(raw)<size:raw+=self.reserve_block(size-len(raw))
-        underflow=write(raw)
+        try:
+            underflow=write(raw)
+        except BaseException:
+            self.pos,self.reserve_pos,self.reserve_frames=before
+            raise
         if self.reference:self.reference.submit(raw)
         self.frames+=frames
         if underflow:self.underflows+=1
@@ -289,17 +298,51 @@ class Pump:
     def report(self):
         return {"frames":self.frames,"reserve_frames":self.reserve_frames,
                 "events_accepted":self.events,"device_underflows":self.underflows,
-                "partial_event_frames":self.pos//4 if self.item is not None else 0}
+                "partial_event_frames":self.pos//4 if self.item is not None else 0,
+                "device_failures":self.device_failures,"device_reconnects":self.reconnects}
+
+
+class DeviceFailure(RuntimeError):
+    """A bounded reconnect exhausted its budget."""
+
+
+def run_device(pump,open_stream,target_frames,*,recoverable,wait=sleep,attempts=3):
+    """Reconnect the same verified device; never silently choose another output.
+
+    The total reconnect budget applies to the whole rehearsal. After an
+    uncertain write, replay the identical unconsumed block. An OS may have
+    accepted some of it, so this is at-least-once, not gapless recovery.
+    """
+    if type(attempts) is not int or not 0<=attempts<=10:
+        raise ValueError("Invalid reconnect budget")
+    remaining=attempts
+    while pump.frames<target_frames:
+        try:
+            with open_stream() as stream:
+                if pump.device_failures:pump.reconnects+=1
+                while pump.frames<target_frames:
+                    pump.step(stream.write,min(BLOCK,target_frames-pump.frames))
+        except recoverable as exc:
+            pump.device_failures+=1
+            # A stream-close failure after completion still invalidates evidence.
+            if pump.frames>=target_frames or remaining==0:
+                raise DeviceFailure("Audio device unavailable") from exc
+            delay=min(8,2**(attempts-remaining))
+            remaining-=1
+            wait(delay)
 
 
 def rehearse(journal,output,*,device,device_name,seconds,ffmpeg="ffmpeg",reference_path=None,presentation_path=None,health_path=None):
     if type(seconds) is not int or not 10<=seconds<=3600:
         raise ValueError("Private rehearsal must be 10–3600 seconds")
     import sounddevice as sd
-    info=sd.query_devices(device,"output")
-    if info["name"]!=device_name or info["max_output_channels"]<2:
-        raise ValueError("Explicit device identity mismatch")
-    sd.check_output_settings(device=device,channels=2,dtype="int16",samplerate=RATE)
+    def open_stream():
+        info=sd.query_devices(device,"output")
+        if info["name"]!=device_name or info["max_output_channels"]<2:
+            raise ValueError("Explicit device identity mismatch")
+        sd.check_output_settings(device=device,channels=2,dtype="int16",samplerate=RATE)
+        return sd.RawOutputStream(device=device,samplerate=RATE,channels=2,
+                                  dtype="int16",blocksize=BLOCK,latency="high")
     reserve=reserve_pcm(journal.cues,ffmpeg)
     output=Path(output).resolve()
     output.mkdir(parents=True,exist_ok=True)
@@ -316,16 +359,16 @@ def rehearse(journal,output,*,device,device_name,seconds,ffmpeg="ffmpeg",referen
         producer.thread.start()
         evidence=None
         completed=False
+        device_error=False
         try:
-            with sd.RawOutputStream(device=device,samplerate=RATE,channels=2,
-                                    dtype="int16",blocksize=BLOCK,latency="high") as stream:
-                while pump.frames<seconds*RATE:
-                    pump.step(stream.write,min(BLOCK,seconds*RATE-pump.frames))
+            run_device(pump,open_stream,seconds*RATE,recoverable=(sd.PortAudioError,OSError))
             completed=True
+        except DeviceFailure:
+            device_error=True
         finally:
             producer.stop.set()
-            if health:health.close(completed)
-            if presentation:presentation.close(completed and not pump.underflows and not producer.failed.is_set())
+            if health:health.close(completed and not pump.device_failures and not pump.underflows)
+            if presentation:presentation.close(completed and not pump.device_failures and not pump.underflows and not producer.failed.is_set())
             if reference:evidence=reference.finish(pump.frames)
             producer.thread.join(timeout=40)
             if producer.thread.is_alive():
@@ -333,7 +376,8 @@ def rehearse(journal,output,*,device,device_name,seconds,ffmpeg="ffmpeg",referen
                 # Keep this process alive until the bounded decoder has unwound.
                 producer.thread.join()
         report=pump.report()
-        report.update({"producer_failed":producer.failed.is_set(),
+        report.update({"device_error":device_error,"completed":completed,
+                       "producer_failed":producer.failed.is_set(),
                        "producer_error":producer.error,
                        "preparation_retries":producer.retries,
                        "health_failed":health is not None and health.failed.is_set(),
@@ -365,7 +409,7 @@ def main(argv=None):
     j=PlayoutJournal(a.journal,a.queue,a.session,load_catalog(a.manifest))
     report=rehearse(j,a.output,device=a.device,device_name=a.device_name,seconds=a.seconds,ffmpeg=a.ffmpeg,reference_path=a.reference,presentation_path=a.presentation_health,health_path=a.playout_health)
     print(json.dumps(report,indent=2))
-    return 1 if report["device_underflows"] or report["producer_failed"] or report["reference_failed"] or report["presentation_failed"] or report["health_failed"] else 0
+    return 1 if not report["completed"] or report["device_failures"] or report["device_underflows"] or report["producer_failed"] or report["reference_failed"] or report["presentation_failed"] or report["health_failed"] else 0
 
 
 if __name__=="__main__":

@@ -2,7 +2,7 @@ from queue import Queue
 from threading import Event
 from types import SimpleNamespace
 import unittest
-from persistent_playout import BLOCK,Prepared,Pump,ReferenceWriter,OutputPresentation,Producer
+from persistent_playout import BLOCK,Prepared,Pump,ReferenceWriter,OutputPresentation,Producer,run_device,DeviceFailure
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import wave
@@ -162,3 +162,60 @@ class PersistentPumpTests(unittest.TestCase):
             self.assertEqual(d["retries"],2)
             self.assertFalse(p.publish_once())
             self.assertTrue(read(path,now=datetime.fromisoformat(d["updated_at"])+timedelta(seconds=6))["stale"])
+
+    def test_failed_mixed_block_rolls_back_both_cursors(self):
+        item=Prepared(None,b"\x02\x00\x02\x00"*10,Event())
+        self.queue.put(item)
+        def fail(_):raise OSError("device")
+        with self.assertRaises(OSError):self.pump.step(fail)
+        self.assertEqual(self.pump.frames,0)
+        self.assertEqual(self.pump.pos,0)
+        self.assertEqual(self.pump.reserve_pos,0)
+        self.assertEqual(self.pump.reserve_frames,0)
+        self.assertFalse(item.done.is_set())
+        self.pump.step(self.write)
+        self.assertTrue(item.done.is_set())
+        self.assertEqual(self.output[0],item.pcm+self.reserve[:(BLOCK-10)*4])
+
+    def test_reconnect_replays_failed_block_only(self):
+        from contextlib import contextmanager
+        item=Prepared(None,b"\x02\x00\x02\x00"*(2*BLOCK),Event())
+        self.queue.put(item)
+        calls=[]
+        waits=[]
+        @contextmanager
+        def open_stream():
+            calls.append(1)
+            index=len(calls)
+            def write(raw):
+                if index==1 and len(self.output)==1:raise OSError("disconnected")
+                return self.write(raw)
+            yield SimpleNamespace(write=write)
+        run_device(self.pump,open_stream,2*BLOCK,recoverable=(OSError,),wait=waits.append)
+        self.assertEqual(b"".join(self.output),item.pcm)
+        self.assertTrue(item.done.is_set())
+        self.assertEqual(waits,[1])
+        self.assertEqual(self.pump.device_failures,1)
+        self.assertEqual(self.pump.reconnects,1)
+
+    def test_reconnect_budget_and_no_false_ack(self):
+        from contextlib import contextmanager
+        item=Prepared(None,self.reserve,Event())
+        self.queue.put(item)
+        @contextmanager
+        def open_stream():
+            def fail(_):raise OSError("offline")
+            yield SimpleNamespace(write=fail)
+        waits=[]
+        with self.assertRaises(DeviceFailure):
+            run_device(self.pump,open_stream,BLOCK,recoverable=(OSError,),wait=waits.append,attempts=2)
+        self.assertEqual(waits,[1,2])
+        self.assertEqual(self.pump.device_failures,3)
+        self.assertEqual(self.pump.frames,0)
+        self.assertFalse(item.done.is_set())
+
+    def test_identity_error_not_retried(self):
+        def mismatch():raise ValueError("wrong device")
+        with self.assertRaises(ValueError):
+            run_device(self.pump,mismatch,BLOCK,recoverable=(OSError,),wait=lambda _:None)
+        self.assertEqual(self.pump.device_failures,0)
