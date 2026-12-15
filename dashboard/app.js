@@ -41,6 +41,7 @@ function show(data) {
   showCallerHealth(data);
   showStationHealth(data);
   showSupervisor(data);
+  showPlayout(data);
   const history = el("history");
   history.replaceChildren(...data.history.map(turn => {
     const li = document.createElement("li");
@@ -92,6 +93,15 @@ function showSupervisor(data) {
     li.textContent=s.role+" · "+s.state+" · "+s.restarts+" restart(s)"+(s.state==="backoff"?" · retry in "+s.retry_in_seconds+" s":s.state==="running"?" · "+Math.floor(s.uptime_seconds)+" s uptime":"")+(s.exit_code!==null?" · last exit "+s.exit_code:"");
     return li;
   }));
+}
+function showPlayout(data) {
+  const h=data.playout_health,fresh=h&&!h.stale;
+  set("playoutStatus",!data.playout_health_configured?"Not configured":!h?"Unavailable":h.stale?"Stale · "+h.age_seconds+" s old":h.phase+" · preparation "+h.producer+(h.underflows?" · device underflow detected":""));
+  set("playoutSeconds",fresh?(h.frames/48000).toFixed(1)+" s":"—");
+  set("playoutReserve",fresh?(h.reserve_frames/48000).toFixed(1)+" s":"—");
+  set("playoutEvents",fresh?h.events:"—");
+  set("playoutRetries",fresh?h.retries:"—");
+  set("playoutUnderflows",fresh?h.underflows:"—");
 }
 function schedule(id, delay=500) {
   if (id !== epoch || !running) return;

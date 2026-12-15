@@ -8,9 +8,12 @@ import json
 from pathlib import Path
 from queue import Empty, Full, Queue
 import os
+import sqlite3
+import subprocess
 from threading import Event, Thread
 from time import monotonic
 from presentation import Presentation
+from playout_health import Publisher as HealthPublisher
 import tempfile
 import wave
 
@@ -126,28 +129,55 @@ class Producer:
         self.failed=Event()
         self.finished=Event()
         self.error=None
+        self.retries=0
+        self.state="starting"
         self.thread=Thread(target=self.run,daemon=True)
+
+    @staticmethod
+    def retryable(exc):
+        if isinstance(exc,sqlite3.OperationalError):
+            return getattr(exc,"sqlite_errorcode",None) in (sqlite3.SQLITE_BUSY,sqlite3.SQLITE_LOCKED)
+        return isinstance(exc,(OSError,subprocess.TimeoutExpired))
+
+    def prepare(self):
+        event=self.journal.next_event()
+        info=record_event(self.journal,event,self.output,ffmpeg=self.ffmpeg,encoder=decode)
+        path=self.output/f"{event.sequence:012d}"/"audio.wav"
+        raw=read_pcm(path)
+        if digest(path)!=info["audio_sha256"]:
+            raise ValueError("Prepared audio changed")
+        return Prepared(event,raw,Event())
 
     def run(self):
         try:
+            consecutive=0
             while not self.stop.is_set():
-                event=self.journal.next_event()
-                info=record_event(self.journal,event,self.output,ffmpeg=self.ffmpeg,encoder=decode)
-                path=self.output/f"{event.sequence:012d}"/"audio.wav"
-                raw=read_pcm(path)
-                if digest(path)!=info["audio_sha256"]:
-                    raise ValueError("Prepared audio changed")
+                self.state="preparing"
+                try:
+                    item=self.prepare()
+                except Exception as exc:
+                    if not self.retryable(exc) or consecutive>=3:raise
+                    consecutive+=1
+                    self.retries+=1
+                    self.state="retrying"
+                    if self.stop.wait(2**(consecutive-1)):return
+                    continue
+                consecutive=0
                 if self.stop.is_set():return
-                item=Prepared(event,raw,Event())
                 self.ready.put_nowait(item)
+                self.state="awaiting_output"
                 while not item.done.wait(.1):
                     if self.stop.is_set():return
-                # Commit only once the complete event has been accepted by output.
-                self.journal.acknowledge(event)
+                # Do not blindly retry uncertain acknowledgement: an event
+                # might already have been committed. Fail closed and retain reserve.
+                self.state="acknowledging"
+                self.journal.acknowledge(item.event)
         except Exception as exc:
             self.error=type(exc).__name__
             self.failed.set()
-        finally:self.finished.set()
+        finally:
+            self.state="failed" if self.failed.is_set() else "stopped"
+            self.finished.set()
 
 
 class OutputPresentation:
@@ -210,6 +240,7 @@ class Pump:
         self.events=0
         self.underflows=0
         self.presentation=None
+        self.health_snapshot=None
 
     def reserve_block(self,size):
         out=bytearray()
@@ -253,6 +284,7 @@ class Pump:
             self.pos=0
             self.events+=1
             complete.done.set()
+        self.health_snapshot=(self.frames,monotonic(),phase,self.reserve_frames,self.events,self.underflows)
 
     def report(self):
         return {"frames":self.frames,"reserve_frames":self.reserve_frames,
@@ -260,7 +292,7 @@ class Pump:
                 "partial_event_frames":self.pos//4 if self.item is not None else 0}
 
 
-def rehearse(journal,output,*,device,device_name,seconds,ffmpeg="ffmpeg",reference_path=None,presentation_path=None):
+def rehearse(journal,output,*,device,device_name,seconds,ffmpeg="ffmpeg",reference_path=None,presentation_path=None,health_path=None):
     if type(seconds) is not int or not 10<=seconds<=3600:
         raise ValueError("Private rehearsal must be 10–3600 seconds")
     import sounddevice as sd
@@ -277,8 +309,10 @@ def rehearse(journal,output,*,device,device_name,seconds,ffmpeg="ffmpeg",referen
         reference=ReferenceWriter(reference_path) if reference_path else None
         pump=Pump(reserve,producer.ready,reference)
         presentation=OutputPresentation(presentation_path,pump) if presentation_path else None
+        health=HealthPublisher(health_path,pump,producer) if health_path else None
         if presentation:presentation.start()
         if reference:reference.start()
+        if health:health.start()
         producer.thread.start()
         evidence=None
         completed=False
@@ -290,6 +324,7 @@ def rehearse(journal,output,*,device,device_name,seconds,ffmpeg="ffmpeg",referen
             completed=True
         finally:
             producer.stop.set()
+            if health:health.close(completed)
             if presentation:presentation.close(completed and not pump.underflows and not producer.failed.is_set())
             if reference:evidence=reference.finish(pump.frames)
             producer.thread.join(timeout=40)
@@ -300,6 +335,8 @@ def rehearse(journal,output,*,device,device_name,seconds,ffmpeg="ffmpeg",referen
         report=pump.report()
         report.update({"producer_failed":producer.failed.is_set(),
                        "producer_error":producer.error,
+                       "preparation_retries":producer.retries,
+                       "health_failed":health is not None and health.failed.is_set(),
                        "requested_seconds":seconds,
                        "reference":evidence,
                        "reference_failed":reference is not None and evidence is None,
@@ -321,13 +358,14 @@ def main(argv=None):
     p.add_argument("--confirm-off-air",action="store_true")
     p.add_argument("--reference",type=Path,help="New WAV capturing exactly the submitted device PCM")
     p.add_argument("--presentation-health",type=Path,help="Dedicated device-phase overlay snapshot")
+    p.add_argument("--playout-health",type=Path,help="Dedicated private playout health JSON")
     a=p.parse_args(argv)
     if not a.confirm_off_air or a.device<0:
         p.error("Confirm OBS public outputs are disabled; select explicit private device")
     j=PlayoutJournal(a.journal,a.queue,a.session,load_catalog(a.manifest))
-    report=rehearse(j,a.output,device=a.device,device_name=a.device_name,seconds=a.seconds,ffmpeg=a.ffmpeg,reference_path=a.reference,presentation_path=a.presentation_health)
+    report=rehearse(j,a.output,device=a.device,device_name=a.device_name,seconds=a.seconds,ffmpeg=a.ffmpeg,reference_path=a.reference,presentation_path=a.presentation_health,health_path=a.playout_health)
     print(json.dumps(report,indent=2))
-    return 1 if report["device_underflows"] or report["producer_failed"] or report["reference_failed"] or report["presentation_failed"] else 0
+    return 1 if report["device_underflows"] or report["producer_failed"] or report["reference_failed"] or report["presentation_failed"] or report["health_failed"] else 0
 
 
 if __name__=="__main__":
