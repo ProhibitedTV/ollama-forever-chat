@@ -175,6 +175,12 @@ class AutonomousCalls:
             self._turn=None
             self.review.dump()
 
+    def pending(self,cid):
+        """A screened contribution waiting for host pickup."""
+        with self.room.lock:
+            self._prune()
+            return self._turn is not None and self._turn.caller_id==cid
+
     def take_turn(self):
         """One-time private host handoff, never includes raw speech or alias."""
         with self.room.lock:

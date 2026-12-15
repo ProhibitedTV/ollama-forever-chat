@@ -50,6 +50,15 @@ class ReturnAudio:
             raise ValueError("Stale return receipt")
         self.receipt=Receipt(r.caller_id,r.utterance_id,r.expires_at,number,digest)
 
+    def reject(self,utterance):
+        """Release only the matching uncommitted host receipt."""
+        self.prune()
+        r=self.receipt
+        if r is None or r.utterance_id!=utterance or r.number is not None:
+            return False
+        self.receipt=None
+        return True
+
     def pending(self,cid):
         self.prune()
         return self.receipt is not None and self.receipt.caller_id==cid

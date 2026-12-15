@@ -43,6 +43,10 @@ class CallerSource:
             raise ValueError("Invalid caller envelope")
         return result["turn"]
 
+    def rejected(self,utterance):
+        self.http.post(self.url+"/api/host/rejected",{"id":utterance},2,
+            {"Authorization":"Bearer "+self.key,"Origin":self.url})
+
     def committed(self,utterance,number,text):
         self.http.post(self.url+"/api/host/committed",{"id":utterance,"number":number,
             "sha256":hashlib.sha256(text.encode("utf-8")).hexdigest()},2,
@@ -87,6 +91,7 @@ class CallerBridge:
         if self.last_attempt is not None and number-self.last_attempt<self.spacing:
             return None
         self.last_attempt=number
+        claimed=None
         try:
             turn=self.source()
             if turn is None:
@@ -95,11 +100,13 @@ class CallerBridge:
                     or not isinstance(turn["id"],str) or not 1<=len(turn["id"])<=100
                     or turn["topic"] not in TOPICS):
                 raise ValueError("Malformed caller turn")
+            claimed=turn["id"]
             summary=clean(turn["summary"],360)
             host=session.program.hosts[number%2].name
             text=clean(self.reply(model,host,summary,turn["topic"]),600)
             if len(text.split())>80 or checked(self.moderator,text,600) is None:
                 self.stats["skipped"]+=1
+                self.reject(claimed)
                 return None
             self.stats["accepted"]+=1
             self.pending=(turn["id"],number)
@@ -108,7 +115,17 @@ class CallerBridge:
             # An optional call never consumes a durable cursor or stops the
             # normal generation path. No raw exception/summary in logs.
             self.stats["errors"]+=1
+            if claimed is not None:
+                self.reject(claimed)
             return None
+
+    def reject(self,utterance):
+        notify=getattr(self.source,"rejected",None)
+        if notify:
+            try:
+                notify(utterance)
+            except Exception:
+                self.stats["errors"]+=1
 
     def committed(self,turn):
         pending=self.pending

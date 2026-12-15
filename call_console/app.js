@@ -2,7 +2,7 @@
 const el=id=>document.getElementById(id);
 let callerToken="", clip=null, reviewed=null, blobUrl=null, audioGeneration=0;
 let micBlob=null,micUrl=null,callerActive=false,statusBusy=false,modeAutonomous=false;
-let returnUrl=null,returnBusy=false;
+let returnUrl=null,returnBusy=false,callerBlocked=true,replyAwaitingPlayback=false;
 const producer=()=>el("producer").value;
 async function api(path,key,data={},raw=false) {
     const response=await fetch("/api/"+path,{method:"POST",headers:{
@@ -34,11 +34,18 @@ async function status(){
         if(key!==callerToken)return;
         callerActive=s.state==="active";
         if(!callerActive){mic.cancel();clearMic();clearReturn();}
+        callerBlocked=!!(s.review_pending||s.host_pending||s.return_pending);
         if(callerActive&&s.return_pending&&!returnBusy)await fetchReturn(key);
-        el("callerMessage").textContent=s.state+(s.review_pending?" — awaiting audio review":"");
-        el("startMic").disabled=!callerActive||s.review_pending||s.return_pending||!!mic.current||!!micBlob;
+        el("callerMessage").textContent=s.state+(s.review_pending?" — screening audio":s.host_pending?" — waiting for host":s.return_pending?" — preparing host reply":"");
+        updateMicControls();
     }catch(e){if(key===callerToken){callerActive=false;mic.cancel();clearMic();clearReturn();el("startMic").disabled=true;el("callerMessage").textContent=e.message;}throw e;}
     finally{statusBusy=false;}
+}
+function updateMicControls(){
+    const blocked=!callerActive||callerBlocked||replyAwaitingPlayback||returnBusy;
+    el("startMic").disabled=blocked||!!mic.current||!!micBlob;
+    el("sendAudio").disabled=blocked||!!mic.current;
+    el("submitMic").disabled=blocked||!micBlob;
 }
 async function refresh(){
     const s=await api("producer/status",producer());
@@ -70,8 +77,10 @@ action("join","callerMessage",async()=>{
 action("callerStatus","callerMessage",status);
 action("sendAudio","callerMessage",async()=>{
     const file=el("wav").files[0];
+    if(!callerActive||callerBlocked||replyAwaitingPlayback||mic.current)throw new Error("Wait for your turn");
     if(!file||file.size>964096)throw new Error("Choose a bounded WAV");
-    await api("caller/audio",callerToken,file,true);await status();
+    callerBlocked=true;updateMicControls();
+    try{await api("caller/audio",callerToken,file,true);}finally{await status();}
 });
 action("hangup","callerMessage",async()=>{
     const key=callerToken;callerToken="";callerActive=false;mic.cancel();clearMic();clearReturn();el("startMic").disabled=true;
@@ -112,21 +121,21 @@ const mic=new CallerMic(blob=>{
 },message=>{
     el("micStatus").textContent=message;
     el("stopMic").disabled=!mic.current;el("cancelMic").disabled=!mic.current&&!micBlob;
-    el("startMic").disabled=!callerActive||!!mic.current||!!micBlob;
+    updateMicControls();
 });
 el("startMic").addEventListener("click",async()=>{
-    if(!callerActive||!callerToken||mic.current||micBlob)return;
+    if(!callerActive||!callerToken||callerBlocked||replyAwaitingPlayback||mic.current||micBlob)return;
     el("startMic").disabled=true;el("stopMic").disabled=false;el("cancelMic").disabled=false;
     el("micStatus").textContent="Requesting microphone permission";
     try{await mic.start();}catch(e){el("micStatus").textContent=e.message;clearMic();el("startMic").disabled=!callerActive;}
 });
 el("stopMic").addEventListener("click",()=>mic.stop());
-el("cancelMic").addEventListener("click",()=>{mic.cancel();clearMic();el("micStatus").textContent="Recording discarded";el("startMic").disabled=!callerActive;});
+el("cancelMic").addEventListener("click",()=>{mic.cancel();clearMic();el("micStatus").textContent="Recording discarded";updateMicControls();});
 el("submitMic").addEventListener("click",async()=>{
-    if(!callerActive||!callerToken||!micBlob)return;
-    const blob=micBlob,key=callerToken;el("submitMic").disabled=true;
+    if(!callerActive||!callerToken||callerBlocked||replyAwaitingPlayback||!micBlob)return;
+    const blob=micBlob,key=callerToken;callerBlocked=true;updateMicControls();
     try{await api("caller/audio",key,blob,true);if(key===callerToken){clearMic();el("micStatus").textContent="Utterance submitted";await status();}}
-    catch(e){if(key===callerToken){el("micStatus").textContent=e.message;el("submitMic").disabled=!micBlob||!callerActive;}}
+    catch(e){if(key===callerToken){el("micStatus").textContent=e.message;await status().catch(()=>{});}}
 });
 window.addEventListener("pagehide",()=>{mic.cancel();clearMic();clearReturn();});
 document.addEventListener("visibilitychange",()=>{if(document.hidden&&mic.current){mic.cancel();clearMic();el("micStatus").textContent="Recording canceled when page became hidden";}});
@@ -135,7 +144,7 @@ api("mode","").then(mode=>{modeAutonomous=mode.autonomous;if(mode.autonomous){el
 
 function clearReturn(){
     const p=el("returnPlayer");p.pause();p.removeAttribute("src");p.load();
-    if(returnUrl)URL.revokeObjectURL(returnUrl);returnUrl=null;
+    if(returnUrl)URL.revokeObjectURL(returnUrl);returnUrl=null;replyAwaitingPlayback=false;
     el("returnStatus").textContent="";
 }
 async function fetchReturn(key){
@@ -146,9 +155,13 @@ async function fetchReturn(key){
         if(result instanceof Blob){
             clearReturn();
             returnUrl=URL.createObjectURL(result);
-            const p=el("returnPlayer");p.src=returnUrl;
+            const p=el("returnPlayer");p.src=returnUrl;replyAwaitingPlayback=true;
+            mic.cancel();clearMic();updateMicControls();
             el("returnStatus").textContent="Host reply ready — play to listen privately.";
             try{await p.play();}catch(_){/* browser autoplay policy: user can press play */}
         }else el("returnStatus").textContent="Waiting for host reply…";
-    }finally{returnBusy=false;}
+    }finally{returnBusy=false;updateMicControls();}
 }
+el("returnPlayer").addEventListener("ended",()=>{replyAwaitingPlayback=false;updateMicControls();});
+el("returnPlayer").addEventListener("play",()=>{replyAwaitingPlayback=true;mic.cancel();clearMic();updateMicControls();});
+el("returnPlayer").addEventListener("error",()=>{clearReturn();updateMicControls();});

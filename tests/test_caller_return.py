@@ -69,3 +69,13 @@ class ReturnTests(unittest.TestCase):
         self.now=90
         with self.assertRaises(ValueError):
             self.ret.commit("utterance",0,self.digest)
+
+    def test_reject_only_matching_uncommitted(self):
+        self.assertFalse(self.ret.reject("wrong"))
+        self.assertTrue(self.ret.pending(self.cid))
+        self.assertTrue(self.ret.reject("utterance"))
+        self.assertFalse(self.ret.pending(self.cid))
+        self.ret.reserve(self.turn)
+        self.ret.commit("utterance",0,self.digest)
+        self.assertFalse(self.ret.reject("utterance"))
+        self.assertTrue(self.ret.pending(self.cid))

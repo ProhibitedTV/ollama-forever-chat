@@ -66,6 +66,10 @@ class Console:
                 return {"autonomous":self.auto is not None}
             if self.returns:
                 self.returns.prune()
+            if path=="/api/host/rejected":
+                if self.auto is None or not self.matches(key,self.host_key):
+                    raise PermissionError("Host authorization required")
+                return {"released":bool(self.returns and self.returns.reject(data.get("id")))}
             if path=="/api/host/committed":
                 if self.auto is None or not self.matches(key,self.host_key):
                     raise PermissionError("Host authorization required")
@@ -97,12 +101,13 @@ class Console:
                     call=next(c for c in self.room.snapshot() if c.id==cid)
                     clip=self.review.preview()
                     return {"state":call.state,"review_pending":bool(clip and clip.caller_id==cid),
+                            "host_pending":bool(self.auto and self.auto.pending(cid)),
                             "return_pending":bool(self.returns and self.returns.pending(cid))}
                 if path=="/api/caller/return":
                     audio=self.returns.audio(cid) if self.returns else None
                     return audio if audio is not None else {"ready":False}
                 if path=="/api/caller/audio":
-                    if self.returns and self.returns.pending(cid):
+                    if (self.auto and self.auto.pending(cid)) or (self.returns and self.returns.pending(cid)):
                         raise ValueError("Wait for host reply")
                     return {"utterance":self.review.submit(cid,data)}
                 if path=="/api/caller/hangup":
