@@ -27,9 +27,9 @@ def ring(name, center, axis, radius, thickness, mat):
 
 def cup(name, center, material):
     """Lathed ceramic vessel with a physical interior, rounded lip and base."""
-    profile=[(0,.0),(.045,.0),(.053,.003),(.057,.010),(.067,.120),
+    profile=[(.045,.0),(.053,.003),(.057,.010),(.067,.120),
              (.070,.158),(.069,.165),(.065,.168),(.061,.165),
-             (.060,.157),(.058,.125),(.048,.022),(.040,.016),(0,.016)]
+             (.060,.157),(.058,.125),(.048,.022),(.040,.016)]
     n=64
     verts=[]
     faces=[]
@@ -41,6 +41,9 @@ def cup(name, center, material):
         for i in range(n):
             k=(i+1)%n
             faces.append((j*n+i,j*n+k,(j+1)*n+k,(j+1)*n+i))
+    # Close both end rings with planar caps instead of degenerate pole quads.
+    faces.append(tuple(reversed(range(n))))
+    faces.append(tuple((len(profile)-1)*n+i for i in range(n)))
     mesh=bpy.data.meshes.new(name)
     mesh.from_pydata(verts,[],faces)
     mesh.update()
@@ -102,8 +105,7 @@ def apply(scene):
     steel=ns.material("Close-up / matte nickel",(.17,.19,.20),.36,.7)
     black=ns.material("Close-up / machined black",(.022,.024,.027),.45,.35)
     rubber=ns.material("Close-up / suspension elastomer",(.025,.024,.023),.87)
-    ceramic=[ns.material("Close-up / ivory glazed stoneware",(.74,.66,.48),.23),
-             ns.material("Close-up / dark glazed stoneware",(.08,.12,.13),.25)]
+    ceramic=ns.material("Close-up / ivory glazed stoneware",(.74,.66,.48),.23)
     # Keep original ivory handle material by using ivory on both cups; individual
     # dark station decals distinguish the vessels without recoloring the handles.
     coffee=ns.material("Close-up / coffee liquid",(.042,.019,.008),.18)
@@ -118,10 +120,11 @@ def apply(scene):
         old_drink=min(drinks,key=lambda d:abs(d.location.x-x))
         old_drink.hide_render=True
         old_drink.hide_set(True)
-        base=z-.085
-        cup("Hollow ceramic cup "+str(i+1),(x,y,base),ceramic[0])
+        # Desk top surface is 0.9925 m; six-millimeter coaster supports vessel.
+        base=scene.objects["Main desk top"].location.z+scene.objects["Main desk top"].dimensions.z/2+.006
+        cup("Hollow ceramic cup "+str(i+1),(x,y,base),ceramic)
         ns.cyl("Coffee meniscus",(x,y,base+.135),.059,.002,coffee)
-        ns.cyl("Cork coaster",(x,y,base-.004),.085,.008,cork)
+        ns.cyl("Cork coaster",(x,y,base-.003),.085,.006,cork)
         ns.text("Cup station label","NS",(x,y-.067,base+.077),.029,black)
     bpy.context.view_layer.update()
     if before!=snapshot(scene):
