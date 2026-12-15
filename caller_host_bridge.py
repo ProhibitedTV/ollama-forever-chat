@@ -90,12 +90,12 @@ class CallerBridge:
         number=session.next_turn
         if self.last_attempt is not None and number-self.last_attempt<self.spacing:
             return None
-        self.last_attempt=number
         claimed=None
         try:
             turn=self.source()
             if turn is None:
                 return None
+            self.last_attempt=number
             if (not isinstance(turn,dict) or set(turn)!={"id","topic","summary"}
                     or not isinstance(turn["id"],str) or not 1<=len(turn["id"])<=100
                     or turn["topic"] not in TOPICS):
@@ -115,6 +115,7 @@ class CallerBridge:
             # An optional call never consumes a durable cursor or stops the
             # normal generation path. No raw exception/summary in logs.
             self.stats["errors"]+=1
+            self.last_attempt=number
             if claimed is not None:
                 self.reject(claimed)
             return None

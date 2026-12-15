@@ -68,7 +68,11 @@ class ReturnAudio:
         r=self.receipt
         if r is None or r.caller_id!=cid or r.number is None:
             return None
-        clip=read_clip(self.queue,self.session,r.number)
+        try:
+            clip=read_clip(self.queue,self.session,r.number)
+        except (OSError,ValueError,EOFError,wave.Error) as exc:
+            self.receipt=None
+            raise ValueError("Invalid reply manifest") from exc
         if clip is None:
             return None
         if hashlib.sha256(clip.caption.encode("utf-8")).hexdigest()!=r.digest:
@@ -78,11 +82,15 @@ class ReturnAudio:
             self.receipt=None
             raise ValueError("Return audio outside bounds")
         out=io.BytesIO()
-        with wave.open(out,"wb") as writer:
-            writer.setnchannels(1)
-            writer.setsampwidth(2)
-            writer.setframerate(SAMPLE_RATE)
-            copy_pcm(clip,writer)
+        try:
+            with wave.open(out,"wb") as writer:
+                writer.setnchannels(1)
+                writer.setsampwidth(2)
+                writer.setframerate(SAMPLE_RATE)
+                copy_pcm(clip,writer)
+        except (OSError,ValueError,EOFError,wave.Error) as exc:
+            self.receipt=None
+            raise ValueError("Invalid reply audio") from exc
         self.prune()
         if self.receipt!=r:
             return None

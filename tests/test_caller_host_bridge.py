@@ -30,6 +30,12 @@ class BridgeTests(unittest.TestCase):
         self.assertEqual(seen[1][1],"Grant")
         self.assertEqual(bridge.stats["accepted"],2)
 
+    def test_empty_poll_does_not_delay_ready_caller(self):
+        turns=iter([None,source()])
+        bridge=CallerBridge(lambda:next(turns),lambda *_:"What did you see?",allow)
+        self.assertIsNone(bridge(session(),"a"))
+        self.assertIsNotNone(bridge(session(1),"b"))
+
     def test_bad_envelope_and_outage(self):
         for get in (lambda:{"id":"x","topic":"ufo","summary":"A light","alias":"name"},
                     lambda:{"id":"x","topic":"ufo","summary":"Call 555-123-4567"}):
