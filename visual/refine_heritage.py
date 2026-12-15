@@ -178,20 +178,19 @@ def apply(scene):
     receiver(-3.32,1.74,1.045,black,steel,walnut,cream,muted,green,amber)
 
     # A compact real-world-style reference archive, not fabricated news or classified records.
-    for i,label in enumerate(("FIELD LOG","HF LOG","EVP NOTES","CALL LOG","INDEX")):
-        x=3.10+i*.106
+    for i,label in enumerate(("FIELD LOG","HF LOG","EVP NOTES")):
+        x=3.065+i*.09
         h=.20+rng.uniform(0,.10)
         ns.box("Heritage archive volume",(x,1.76,.91+h/2),(.089,.25,h),felt if i%2 else black,.007)
         ns.box("Archive spine label",(x,1.631,.98),(.072,.006,.054),paper,.003)
         ns.text("Archive spine lettering",label,(x,1.626,.98),.012,muted)
     ns.box("QSL card index box",(3.30,1.96,1.07),(.32,.21,.13),steel,.009)
     ns.text("QSL index label","QSL / RECEPTION",(3.30,1.849,1.07),.025,paper)
-    # Clock sits on a freestanding cabinet riser in front of rear acoustic panels.
-    ns.box("Clock display base",(3.32,1.72,1.28),(.36,.25,.035),walnut,.009)
-    ns.box("Clock display support",(3.32,1.79,1.43),(.10,.12,.30),walnut,.012)
-    clock(3.32,1.70,1.47,walnut,paper,muted,brass)
+    # Clock sits directly on a low foot on the right-hand cabinet top.
+    ns.box("Clock display base",(3.48,1.72,.925),(.30,.22,.035),walnut,.009)
+    clock(3.48,1.72,1.085,walnut,paper,muted,brass)
 
-    # Analog tuning log, paper stack and coasters at the desk edge; avoid hosts' hands.
+    # Analog tuning log, paper stack at the desk edge; avoid hosts' hands.
     for i in range(4):
         o=ns.box("Tuning log loose sheet",(-1.73,-1.03,.998+i*.0024),(.22,.15,.002),paper,0)
         o.rotation_euler.z=math.radians(-6+i*3)
