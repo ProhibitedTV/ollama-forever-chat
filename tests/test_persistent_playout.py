@@ -2,7 +2,7 @@ from queue import Queue
 from threading import Event
 from types import SimpleNamespace
 import unittest
-from persistent_playout import BLOCK,Prepared,Pump,ReferenceWriter
+from persistent_playout import BLOCK,Prepared,Pump,ReferenceWriter,OutputPresentation
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import wave
@@ -80,3 +80,43 @@ class PersistentPumpTests(unittest.TestCase):
         self.pump.step(self.write)
         self.assertFalse(item.done.is_set())
         self.assertEqual(self.pump.report()["partial_event_frames"],BLOCK)
+
+    def test_presentation_follows_device_not_queue(self):
+        from presentation import read
+        with TemporaryDirectory() as tmp:
+            path=Path(tmp)/"phase.json"
+            pub=OutputPresentation(path,self.pump)
+            self.assertFalse(pub.publish_once())
+            self.pump.step(self.write)
+            self.assertTrue(pub.publish_once())
+            self.assertEqual(read(path)["phase"],"reserve")
+            self.assertFalse(pub.publish_once())
+            self.queue.put(Prepared(SimpleNamespace(kind="speech",sequence=7),
+                b"\x02\x00\x02\x00"*(BLOCK*2),Event()))
+            self.pump.step(self.write)
+            self.assertTrue(pub.publish_once())
+            self.assertEqual(read(path)["phase"],"speech")
+            self.assertEqual(read(path)["sequence"],7)
+            self.pump.step(self.write)
+            self.pump.step(self.write)
+            self.assertTrue(pub.publish_once())
+            self.assertEqual(read(path)["phase"],"reserve")
+
+    def test_stalled_device_does_not_refresh_presentation(self):
+        from presentation import read
+        with TemporaryDirectory() as tmp:
+            path=Path(tmp)/"phase.json"
+            self.pump.step(self.write)
+            stamp=self.pump.presentation[1]
+            pub=OutputPresentation(path,self.pump,clock=lambda:stamp+3)
+            self.assertFalse(pub.publish_once())
+            self.assertIsNone(read(path))
+
+    def test_failed_write_does_not_publish_new_phase(self):
+        self.pump.step(self.write)
+        previous=self.pump.presentation
+        self.queue.put(Prepared(SimpleNamespace(kind="speech",sequence=1),
+            b"\x02\x00\x02\x00"*BLOCK,Event()))
+        def fail(_):raise OSError("device")
+        with self.assertRaises(OSError):self.pump.step(fail)
+        self.assertEqual(self.pump.presentation,previous)

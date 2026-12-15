@@ -9,6 +9,8 @@ from pathlib import Path
 from queue import Empty, Full, Queue
 import os
 from threading import Event, Thread
+from time import monotonic
+from presentation import Presentation
 import tempfile
 import wave
 
@@ -148,6 +150,51 @@ class Producer:
         finally:self.finished.set()
 
 
+class OutputPresentation:
+    """Publish the latest immutable device snapshot off the audio thread.
+
+    Never refresh a stalled output's heartbeat. A failed publisher is not
+    allowed to interrupt the audio device.
+    """
+    def __init__(self,path,pump,*,clock=monotonic):
+        self.writer=Presentation(path)
+        self.pump,self.clock=pump,clock
+        self.stop=Event()
+        self.failed=Event()
+        self.last=None
+        self.thread=Thread(target=self.run,daemon=True)
+
+    def publish_once(self):
+        current=self.pump.presentation
+        if current is None or current==self.last:return False
+        frame,stamp,phase,sequence,duration,elapsed=current
+        if self.clock()-stamp>2:return False
+        self.writer.write(phase,sequence,duration,elapsed)
+        self.last=current
+        return True
+
+    def run(self):
+        try:
+            while not self.stop.is_set():
+                self.publish_once()
+                self.stop.wait(.2)
+        except Exception:
+            self.failed.set()
+
+    def start(self):
+        self.writer.write("preparing")
+        self.thread.start()
+
+    def close(self,success):
+        self.stop.set()
+        self.thread.join(timeout=3)
+        if self.thread.is_alive():
+            self.failed.set()
+            return
+        try:self.writer.write("stopped" if success and not self.failed.is_set() else "failed")
+        except Exception:self.failed.set()
+
+
 class Pump:
     """Device-clocked output. No model, FFmpeg, journal or network work here."""
     def __init__(self,reserve,ready,reference=None):
@@ -162,6 +209,7 @@ class Pump:
         self.reserve_frames=0
         self.events=0
         self.underflows=0
+        self.presentation=None
 
     def reserve_block(self,size):
         out=bytearray()
@@ -179,8 +227,14 @@ class Pump:
             except Empty:pass
         complete=None
         if self.item is None:
+            phase,sequence,duration,elapsed=("reserve",None,len(self.reserve)//4/RATE,self.reserve_pos//4/RATE)
             raw=self.reserve_block(size)
         else:
+            event=self.item.event
+            phase=getattr(event,"kind","speech")
+            sequence=getattr(event,"sequence",0)
+            duration=len(self.item.pcm)//4/RATE
+            elapsed=self.pos//4/RATE
             part=self.item.pcm[self.pos:self.pos+size]
             self.pos+=len(part)
             raw=part
@@ -191,6 +245,9 @@ class Pump:
         if self.reference:self.reference.submit(raw)
         self.frames+=frames
         if underflow:self.underflows+=1
+        # Only a successful write produces a snapshot. The first frame of a
+        # mixed boundary block determines its phase (at most 20 ms ambiguity).
+        self.presentation=(self.frames,monotonic(),phase,sequence,duration,elapsed)
         if complete is not None:
             self.item=None
             self.pos=0
@@ -203,7 +260,7 @@ class Pump:
                 "partial_event_frames":self.pos//4 if self.item is not None else 0}
 
 
-def rehearse(journal,output,*,device,device_name,seconds,ffmpeg="ffmpeg",reference_path=None):
+def rehearse(journal,output,*,device,device_name,seconds,ffmpeg="ffmpeg",reference_path=None,presentation_path=None):
     if type(seconds) is not int or not 10<=seconds<=3600:
         raise ValueError("Private rehearsal must be 10–3600 seconds")
     import sounddevice as sd
@@ -219,16 +276,21 @@ def rehearse(journal,output,*,device,device_name,seconds,ffmpeg="ffmpeg",referen
         producer=Producer(journal,output,ffmpeg)
         reference=ReferenceWriter(reference_path) if reference_path else None
         pump=Pump(reserve,producer.ready,reference)
+        presentation=OutputPresentation(presentation_path,pump) if presentation_path else None
+        if presentation:presentation.start()
         if reference:reference.start()
         producer.thread.start()
         evidence=None
+        completed=False
         try:
             with sd.RawOutputStream(device=device,samplerate=RATE,channels=2,
                                     dtype="int16",blocksize=BLOCK,latency="high") as stream:
                 while pump.frames<seconds*RATE:
                     pump.step(stream.write,min(BLOCK,seconds*RATE-pump.frames))
+            completed=True
         finally:
             producer.stop.set()
+            if presentation:presentation.close(completed and not pump.underflows and not producer.failed.is_set())
             if reference:evidence=reference.finish(pump.frames)
             producer.thread.join(timeout=40)
             if producer.thread.is_alive():
@@ -240,7 +302,8 @@ def rehearse(journal,output,*,device,device_name,seconds,ffmpeg="ffmpeg",referen
                        "producer_error":producer.error,
                        "requested_seconds":seconds,
                        "reference":evidence,
-                       "reference_failed":reference is not None and evidence is None})
+                       "reference_failed":reference is not None and evidence is None,
+                       "presentation_failed":presentation is not None and presentation.failed.is_set()})
         return report
 
 
@@ -257,13 +320,14 @@ def main(argv=None):
     p.add_argument("--ffmpeg",default="ffmpeg")
     p.add_argument("--confirm-off-air",action="store_true")
     p.add_argument("--reference",type=Path,help="New WAV capturing exactly the submitted device PCM")
+    p.add_argument("--presentation-health",type=Path,help="Dedicated device-phase overlay snapshot")
     a=p.parse_args(argv)
     if not a.confirm_off_air or a.device<0:
         p.error("Confirm OBS public outputs are disabled; select explicit private device")
     j=PlayoutJournal(a.journal,a.queue,a.session,load_catalog(a.manifest))
-    report=rehearse(j,a.output,device=a.device,device_name=a.device_name,seconds=a.seconds,ffmpeg=a.ffmpeg,reference_path=a.reference)
+    report=rehearse(j,a.output,device=a.device,device_name=a.device_name,seconds=a.seconds,ffmpeg=a.ffmpeg,reference_path=a.reference,presentation_path=a.presentation_health)
     print(json.dumps(report,indent=2))
-    return 1 if report["device_underflows"] or report["producer_failed"] or report["reference_failed"] else 0
+    return 1 if report["device_underflows"] or report["producer_failed"] or report["reference_failed"] or report["presentation_failed"] else 0
 
 
 if __name__=="__main__":
