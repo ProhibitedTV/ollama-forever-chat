@@ -127,9 +127,12 @@ def plan(d,*,environ=None):
         separate(source)
     for target in writable+(queue,):
         if target.exists() and not target.is_dir():raise ValueError("Runtime directory is a file")
-    resume=PlayoutJournal.inspect_existing(journal,queue,session,cues,output,conversation_cursor=cursor)
+    topic_turns=program.turns_per_topic if programmed[1] is not None else None
+    if topic_turns is not None and topic_turns>20:raise ValueError("Topic exceeds complete-segment ready window")
+    resume=PlayoutJournal.inspect_existing(journal,queue,session,cues,output,conversation_cursor=cursor,**({"turns_per_segment":topic_turns,"complete_segments":True} if topic_turns is not None else {}))
     common=["--db",str(db),"--session",session]
     ahead=integer(d.get("max_ahead_turns",12),"max_ahead_turns",4,100)
+    if topic_turns is not None and ahead<topic_turns:raise ValueError("Generation reserve must fit a complete topic")
     hosts=common+["--health",str(host_health),"--playout-journal",str(journal),"--playout-queue",str(queue),"--max-ahead-turns",str(ahead)]
     services=[]
     def add(role,args):
@@ -168,6 +171,7 @@ def plan(d,*,environ=None):
                    "--manifest",str(catalog),"--output",str(output),"--device",str(audio_device),
                    "--device-name",audio_name,"--ffmpeg",str(ffmpeg),"--seconds",str(seconds),
                    "--confirm-off-air","--presentation-health",str(ph),"--playout-health",str(ah)])
+    if topic_turns is not None:services[-1]["args"]+=["--complete-topic-turns",str(topic_turns)]
     if "keep_event_audio" in d:
         services[-1]["args"]+=["--keep-event-audio",str(integer(d["keep_event_audio"],"keep_event_audio",1,10000))]
     return {"disk_paths":[root,db.parent],"minimum_free_gib":min_free,"workspace":root,"queue":queue,"state":state,"output":output,"supervisor_health":sup_health,

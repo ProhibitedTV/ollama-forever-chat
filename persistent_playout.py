@@ -423,10 +423,11 @@ def main(argv=None):
     p.add_argument("--presentation-health",type=Path,help="Dedicated device-phase overlay snapshot")
     p.add_argument("--playout-health",type=Path,help="Dedicated private playout health JSON")
     p.add_argument("--keep-event-audio",type=int,help="Opt-in rolling retention of acknowledged event WAVs")
+    p.add_argument("--complete-topic-turns",type=int,help="Require all turns in each topic before playout")
     a=p.parse_args(argv)
     if not a.confirm_off_air or a.device<0:
         p.error("Confirm OBS public outputs are disabled; select explicit private device")
-    j=PlayoutJournal(a.journal,a.queue,a.session,load_catalog(a.manifest))
+    j=PlayoutJournal(a.journal,a.queue,a.session,load_catalog(a.manifest),**({"turns_per_segment":a.complete_topic_turns,"complete_segments":True} if a.complete_topic_turns is not None else {}))
     report=rehearse(j,a.output,device=a.device,device_name=a.device_name,seconds=a.seconds,ffmpeg=a.ffmpeg,reference_path=a.reference,presentation_path=a.presentation_health,health_path=a.playout_health,keep_event_audio=a.keep_event_audio)
     print(json.dumps(report,indent=2))
     return 1 if report["device_errors"] or report["device_underflows"] or report["producer_failed"] or report["reference_failed"] or report["presentation_failed"] or report["health_failed"] else 0
