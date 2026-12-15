@@ -11,6 +11,7 @@ from audio_mastering import GAP_FRAMES, SAMPLE_RATE, PROFILE, mastered_backend
 from audio_spool import AudioProfile, AudioSpool
 from qwen_voice import QwenVoice
 from session_store import SessionStore
+from speaker_guard import assert_committed
 
 
 def publish_manifest(path, payload):
@@ -74,6 +75,8 @@ def follow(store, session_id, spool, synthesize, emit, *, max_turns=None,
         for turn in turns:
             if turn.number != cursor:
                 raise ValueError("Unexpected gap in committed transcript")
+            if session.program is not None:
+                assert_committed(turn.text,tuple(h.name for h in session.program.hosts),turn.slot)
             path, metadata, _ = spool.produce(turn, synthesize)
             if (metadata["sample_rate"] != SAMPLE_RATE or metadata["channels"] != 1
                     or metadata["frames"] <= GAP_FRAMES):

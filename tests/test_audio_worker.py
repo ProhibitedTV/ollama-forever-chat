@@ -134,5 +134,20 @@ class AudioWorkerTests(unittest.TestCase):
         self.assertEqual(recover_cursor(self.spool.directory, self.session.id), 0)
 
 
+    def test_legacy_bad_turn_never_reaches_synthesis(self):
+        from programming import Program,Host
+        from speaker_guard import SpeakerViolation
+        s=self.store.create("a","b","topic",Program((Host("Elias","Curious"),Host("Grant","Skeptic")),("topic",)))
+        self.store.append(s.id,0,"A clean contribution.")
+        with self.store.connect() as db:
+            db.execute("UPDATE turns SET text=? WHERE session_id=? AND number=0",
+                       ("A light. Grant: A plane.",s.id))
+        spool=AudioSpool(self.root/"spool",s.id,AudioProfile("master-v1","one","two"))
+        with self.assertRaises(SpeakerViolation):
+            follow(self.store,s.id,spool,lambda *_:self.fail("synthesis must not run"),self.events.append,max_turns=1)
+        self.assertEqual(recover_cursor(spool.directory,s.id),0)
+        self.assertEqual(self.events,[])
+
+
 if __name__ == "__main__":
     unittest.main()
