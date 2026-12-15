@@ -33,6 +33,8 @@ class SpeakerTests(unittest.TestCase):
             "A light. **Grant Mercer:** Could be a plane.",
             "A light.\n**Grant**: Could be a plane.",
             "A light. Grant — Could be a plane.",
+            "A light.\n**Grant (laughing):** A plane.",
+            "A light.\n**Grant**\nA plane.",
             "A light.\n[Grant]: Could be a plane.",
             "A light.\nGrant Mercer\nCould be a plane.",
             "A light. Ｇｒａｎｔ： Could be a plane.",

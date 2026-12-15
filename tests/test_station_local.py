@@ -181,3 +181,18 @@ class LocalStationTests(unittest.TestCase):
         self.assertNotIn("research",{s["role"] for s in offline["manifest"]["services"]})
         p=plan(dict(self.d,research=False))
         self.assertNotIn("--research",next(s for s in p["manifest"]["services"] if s["role"]=="hosts")["args"])
+
+
+    def test_old_contaminated_transcript_blocks_read_only_launch(self):
+        from programming import Program,Host
+        db=SessionStore(self.d["database"])
+        s=db.create("a","b","seed",Program((Host("Elias","Curious"),Host("Grant","Skeptic")),("topic",)))
+        db.append(s.id,0,"A clean contribution.")
+        # Simulate dialogue persisted by the previous build, bypassing new guard.
+        with db.connect() as conn:
+            conn.execute("UPDATE turns SET text=? WHERE session_id=? AND number=0",
+                         ("A light. Grant: A plane.",s.id))
+        before=db.path.read_bytes()
+        with self.assertRaisesRegex(ValueError,"speaker validation at turn 0"):
+            plan(dict(self.d,session=s.id))
+        self.assertEqual(db.path.read_bytes(),before)

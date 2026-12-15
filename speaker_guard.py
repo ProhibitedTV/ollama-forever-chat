@@ -32,7 +32,7 @@ def single_speaker(text,hosts,slot):
     all_names=pattern((*names(hosts,slot),*names(hosts,1-slot),"Narrator","Assistant","User","System","Caller","Host","Co-host"))
     # Handle labels both inside and outside bold/italic markers and brackets.
     marker=r"[*_~\x60]*"
-    suffix=r"\s*"+marker+r"\s*[\]\)]?\s*"+marker+r"\s*(?::|[–—]|-(?=\s))"+marker+r"\s*"
+    suffix=r"\s*"+marker+r"\s*[\]\)]?\s*"+marker+r"\s*(?:\([^()\r\n]{1,60}\)\s*)?(?::|[–—]|-(?=\s))"+marker+r"\s*"
     prefix=r"^\s*(?:[-•]\s+)?"+marker+r"[\[\(]?\s*(?:"+own+r")"+suffix
     value=re.sub(prefix,"",normalized,count=1,flags=re.I).strip()
     label=r"(?<![\w])"+marker+r"[\[\(]?\s*(?:"+all_names+r")"+suffix
@@ -41,7 +41,7 @@ def single_speaker(text,hosts,slot):
             or re.search(r"<\|[^>]{1,80}\|>|</?(?:assistant|user|system|think|dialogue|speaker)\b",value,re.I)
             or re.match(r"^\s*(?:\x60{3}|[\[{])",value)
             or re.search(r"(?im)^\s*[\[\(](?:"+all_names+r")\s*[\]\)]",value)
-            or re.search(r"(?im)^\s*(?:"+all_names+r")\s*$",value)):
+            or re.search(r"(?im)^\s*"+marker+r"(?:"+all_names+r")"+marker+r"\s*$",value)):
         raise SpeakerViolation("Multiple speakers or scripted dialogue")
     return value
 
