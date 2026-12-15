@@ -64,7 +64,7 @@ def spoken_line(text, host):
     return clean
 
 
-def run_session(store, session_id, generate, on_turn, stop=None, max_turns=None):
+def run_session(store, session_id, generate, on_turn, stop=None, max_turns=None, caller_reply=None):
     """Commit each completed reply before notifying the caller.
 
     A crash during inference may regenerate an uncommitted reply on resume.
@@ -77,7 +77,9 @@ def run_session(store, session_id, generate, on_turn, stop=None, max_turns=None)
     while not stop.is_set() and (max_turns is None or completed < max_turns):
         session, history = store.snapshot(session_id)
         model = (session.model_a, session.model_b)[session.next_turn % 2]
-        text = generate(model, structured_messages(session, history))
+        text = caller_reply(session, model) if caller_reply is not None else None
+        if text is None:
+            text = generate(model, structured_messages(session, history))
         if stop.is_set():
             break
         if session.program is not None:
