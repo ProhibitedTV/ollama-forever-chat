@@ -21,6 +21,7 @@ class Clip:
     agent: str
     caption: str
     frames: int
+    speaker: str | None = None
 
 
 def read_clip(queue, session, turn):
@@ -51,7 +52,11 @@ def read_clip(queue, session, turn):
     path = queue / expected["wav"]
     if not path.is_file():
         raise ValueError(f"Ready manifest missing WAV for turn {turn}")
-    return Clip(path, turn, agent, caption, frames)
+    speaker = data.get("speaker")
+    if speaker is not None and (not isinstance(speaker, str) or not speaker.strip()
+                                or len(speaker) > 60 or any(ord(c) < 32 for c in speaker)):
+        raise ValueError(f"Invalid speaker name for turn {turn}")
+    return Clip(path, turn, agent, caption, frames, speaker)
 
 
 def wait_clip(queue, session, turn, timeout, *, clock=monotonic, wait=sleep):
@@ -142,8 +147,9 @@ def record(queue, session, destination, *, start=0, turns=4, prebuffer=2,
                 if timestamp(end) <= timestamp(frames):
                     raise ValueError("Caption duration below millisecond resolution")
                 text = escape(" ".join(clip.caption.split()), quote=False)
+                speaker = escape(clip.speaker or f"Agent {clip.agent}", quote=False)
                 captions.write(f"{clip.turn}\n{timestamp(frames)} --> {timestamp(end)}\n"
-                               f"Agent {clip.agent}: {text}\n\n")
+                               f"{speaker}: {text}\n\n")
                 frames += clip.frames
         report = {
             "schema": 1, "session_id": session, "start_turn": start,

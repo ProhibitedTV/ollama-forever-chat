@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Night Signal | private call rehearsal</title><link rel="stylesheet" href="/style.css"></head>
+<body><main><h1>The Night Signal</h1><p>Invitation-only off-air pilot. AI hosts respond to screened contributions. Do not disclose personal information.</p>
+<section><h2>Caller waiting room</h2>
+<label>Invitation key <input id="invite" type="password" autocomplete="off"></label>
+<label>On-air alias <input id="alias" maxlength="40"></label>
+<label>Story pitch (no private information)<textarea id="pitch" maxlength="500"></textarea></label>
+<label><input type="checkbox" id="adult"> I am 18 or older.</label>
+<label><input type="checkbox" id="ai"> I understand the hosts are AI.</label>
+<label><input type="checkbox" id="record"> I consent to recording during a call.</label>
+<label><input type="checkbox" id="broadcast"> I consent to a screened broadcast if later enabled.</label>
+<button id="join">Join waiting room</button> <button id="callerStatus">Refresh my status</button>
+<p id="callerMessage" role="status"></p><p id="returnStatus" role="status"></p><audio id="returnPlayer" controls></audio>
+<div><button id="startMic" disabled>Record microphone</button> <button id="stopMic" disabled>Stop recording</button> <button id="cancelMic" disabled>Discard recording</button><p id="micStatus" role="status">Join and wait for admission before recording.</p><audio id="micPreview" controls></audio><button id="submitMic" disabled>Submit recording</button></div>
+<button id="hangup">Hang up</button>
+</section></main><script src="/pcm.js" defer></script><script src="/mic.js" defer></script><script src="/app.js" defer></script></body></html>

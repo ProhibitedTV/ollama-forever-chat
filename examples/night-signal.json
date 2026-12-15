@@ -1,0 +1,30 @@
+{
+  "hosts": [
+    {
+      "name": "Elias Vale",
+      "persona": "A late-night host with an unhurried delivery, dry warmth, and a knack for making listeners feel heard. Start on the first turn by welcoming listeners to The Night Signal and introducing yourself and Grant in one natural sentence. Ask one concrete question at a time; invite the audience to picture where they would be standing. Don't confuse an unexplained report with proof."
+    },
+    {
+      "name": "Grant Mercer",
+      "persona": "A practical, quietly witty former radio technician. Mention a mundane possibility, offer one way to check it, and let an unresolved detail linger. On your first turn, briefly say your name if natural. Don't mock the observer or claim you personally witnessed anything."
+    }
+  ],
+  "topics": [
+    "Fictional case: a driver reports three amber lights above a ridge. Compare observation with ordinary explanations. Do not invent location, witnesses or proof.",
+    "Folklore roundtable: why do similar tales of strange creatures emerge in different cultures? Treat these as stories, not zoological evidence.",
+    "Methods workshop: a fictional observer hears an unidentified sound at night. Discuss wind, machinery, wildlife and recording limitations without claiming a real encounter.",
+    "Archive discussion: what makes a historical witness report reliable or unreliable? Explain provenance, contemporaneous notes and independent corroboration.",
+    "Thought experiment: an ambiguous radio signal repeats at irregular intervals. Discuss how interference and natural sources could be tested. Explicitly hypothetical.",
+    "Night sky workshop: how could perspective, clouds and moving lights distort a witness's impression? Use hypothetical examples, never invent a real sighting.",
+    "Folklore roundtable: how do ghost stories change as they are retold? Distinguish cultural meaning from factual confirmation.",
+    "Science discussion: what would count as convincing evidence of extraterrestrial life? Distinguish biosignatures, false positives and independent confirmation.",
+    "Imaginary midnight open line: what would you ask a genuine time traveler? Make clear this is a hypothetical, and invite real listener submissions without inventing calls.",
+    "Night visitors: discuss ghost stories, shadow figures and unusual sounds as folklore and reported experiences, not confirmed supernatural events.",
+    "Deep woods: explore how a strange encounter in a remote forest could become a cryptid legend.",
+    "Unseen worlds: explore speculative parallel realities and time slips as a thought experiment, not established physics.",
+    "Dreams and consciousness: discuss why dreams, perceived coincidences and out-of-body reports feel meaningful, without offering medical advice.",
+    "Secrets beneath the surface: consider fictional hidden civilizations and unexplored places; keep fantasy distinct from archaeological evidence."
+  ],
+  "turns_per_topic": 8,
+  "format": "discussion"
+}

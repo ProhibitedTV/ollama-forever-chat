@@ -103,5 +103,20 @@ class ServiceTests(unittest.TestCase):
         self.assertEqual(len(self.store.sessions()), 1)
 
 
+    def test_admission_gate_precedes_mailbox_and_generation(self):
+        from unittest.mock import Mock
+        gate=Mock()
+        gate.admit.return_value=False
+        caller=Mock()
+        generate=Mock()
+        code=serve(self.store,self.session.id,self.health,self.output.append,
+                   generate=generate,caller_reply=caller,playout_gate=gate,max_turns=1)
+        self.assertEqual(code,0)
+        gate.admit.assert_called_once()
+        caller.assert_not_called()
+        generate.assert_not_called()
+        self.assertEqual(self.store.snapshot(self.session.id)[0].next_turn,0)
+
+
 if __name__ == "__main__":
     unittest.main()

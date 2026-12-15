@@ -6,6 +6,10 @@ An AM-style talk station built around two local AI hosts. It started as **Ollama
 
 **Station direction:** let the text producer stay ahead of speech synthesis, then start playback only after a buffer of finished audio is ready. Measure that buffer in seconds of audio, not number of turns. A future on-air player can use a local station ID or music bed if the ready queue runs low. The next reliability test is a pacing and underrun rehearsal, not a public stream.
 
+## Consolidated station rehearsal
+
+For the integrated Night Signal candidate, use the single local configuration and supervisor entry point described in [Consolidated local station](docs/night-signal-local.md). The instructions below also document the older desktop and diagnostic tools; do not start multiple audio sinks for the same session. The current entry point is deliberately bounded and off-air.
+
 ## Setup
 
 Install [Ollama](https://ollama.com/), Python 3.11 or newer with Tk, and at least one local model. On Debian/Ubuntu, Tk and optional speech may require `python3-tk` and `espeak-ng` (plus its shared libraries).
@@ -113,6 +117,15 @@ Native acceptance remains required: run a finite rehearsal, interrupt during gen
 
 ## Host personalities and scheduled topics
 
+*The Night Signal* preset pairs **Elias Vale**, an unhurried, curious host,
+with **Grant Mercer**, a skeptical radio technician. Its sample topic is
+explicitly fictional. Use `--program examples/night-signal.json` to start a
+new session. For Qwen CustomVoice, pair Elias with Ryan and Grant with Aiden.
+
+New named-host clips carry a display speaker in their manifest and WebVTT
+captions. Stable A/B IDs still drive ordering and caching. Legacy clips
+without a display name retain their existing labels.
+
 Create a show with a JSON configuration, for example `examples/technology-roundtable.json`:
 
 ```sh
@@ -169,3 +182,23 @@ The finite recorder waits for the initial ready buffer, then reads the next clip
 A restart can repeat the same range or start a new recording at the report's next_turn using `--start`; no consumed files are deleted. The recorder is offline assembly, not wall-clock-paced playback: waiting for a new clip does not insert fabricated silence or advance media time. If a clip times out or fails validation, no completed recording directory is published. Use a new destination, a single writer, and an immutable queue. A hard kill may leave a hidden staging directory; remove it only after the process exits. Classic WAV size limits apply.
 
 Listen to the resulting local file and inspect its captions, levels and timing before proceeding toward live output. No OBS, Icecast, audio device or external stream is opened.
+
+## Private local playback dashboard
+
+With the continuous audio worker producing ready manifests, run:
+
+```sh
+python dashboard.py --db /path/to/sessions.sqlite3 --queue /path/to/session-profile-queue --session SESSION_ID --health /path/to/health.json
+```
+
+Open http://127.0.0.1:8765 on the same machine. Select a starting turn and a ready-audio duration (10 seconds by default; first-ready-clip mode is useful for short finite rehearsals). Playback waits for that duration at startup or after starvation, or starts when the 20-clip status window is full. It displays the currently playing topic and named speaker, falling back to the stored session names for legacy manifests. The producer cursor is separate from the playback cursor. Pause replays the current clip on restart; position is not durable across reloads.
+
+The dashboard is loopback-only, read-only, and unauthenticated. Do not expose it via a tunnel or reverse proxy. WAVs are validated before serving; queue status checks metadata rather than decoding all ready audio. Browser autoplay, audio routing, transition gaps and real-time pacing need native acceptance. No music mixing, gapless output, OBS, or Icecast connection is implemented here.
+
+## Private Tailscale dashboard
+
+The dashboard can be monitored without starting audio playback; it refreshes the committed conversation and service snapshot every three seconds while visible. Playback is a private independent cursor, not a live OBS monitor or proof that an item went on air.
+
+On the machine running the dashboard and Tailscale, use the existing database, TTS queue, session and health paths. Configure `--tailscale-origin https://YOUR-NODE.YOUR-TAILNET.ts.net --tailscale-login YOUR-TAILSCALE-LOGIN` (repeat the login flag for additional explicitly permitted users). The backend remains bound to 127.0.0.1; this mode requires the matching Serve identity header on every asset, status and audio request, including local direct requests. No public or unauthenticated fallback. The host itself must be trusted because a local process could forge headers. Tagged clients without a user identity are refused. Restrict tailnet access policy to your intended users/devices.
+
+On Windows use an Administrator terminal: check `tailscale serve status` and `tailscale funnel status` first. Choose an unused HTTPS port or the unused default root; do not overwrite an existing Serve/Funnel mapping. For the default unused HTTPS port, run `tailscale serve --bg 8765`. If using an alternate unused HTTPS port, e.g. 8443, use `tailscale serve --bg --https=8443 8765` and include `:8443` in the configured origin. Use only Serve, never Funnel, and verify from an allowed phone on Tailscale plus a denied user and a non-tailnet connection. Tailscale may require enabling HTTPS/MagicDNS first. Do not configure another reverse proxy to this backend. Stop the specific mapping with `tailscale serve --https=PORT off` when appropriate. See https://tailscale.com/docs/features/tailscale-serve and https://tailscale.com/docs/reference/tailscale-cli/serve. Native tailnet routing and identity headers must be verified before use; no actual Serve configuration is installed by this repository.
