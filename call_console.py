@@ -1,0 +1,210 @@
+"""Loopback-only rehearsal console. Not a public gateway or broadcast sink."""
+import argparse
+import hmac
+from http.server import BaseHTTPRequestHandler, HTTPServer
+import json
+from pathlib import Path
+from secrets import token_urlsafe
+
+from caller_waiting_room import WaitingRoom
+from caller_audio_review import AudioReview, MAX_WAV
+
+ASSETS=Path(__file__).resolve().parent/"call_console"
+MAX_JSON=8192
+
+
+class Console:
+    def __init__(self, room=None):
+        self.room=room if room is not None else WaitingRoom()
+        self.review=AudioReview(self.room)
+        self.producer_key=token_urlsafe(32)
+        self.invite_key=token_urlsafe(32)
+        self.tokens={}
+
+    @staticmethod
+    def matches(a,b):
+        return isinstance(a,str) and hmac.compare_digest(a.encode(),b.encode())
+
+    def prune(self):
+        live={c.id for c in self.room.snapshot()}
+        self.tokens={key:cid for key,cid in self.tokens.items() if cid in live}
+
+    def caller(self,key):
+        self.prune()
+        cid=self.tokens.get(key)
+        if cid is None:
+            raise PermissionError("Caller session unavailable")
+        return cid
+
+    def dispatch(self,path,key,data):
+        with self.room.lock:
+            self.prune()
+            if path=="/api/join":
+                if not self.matches(key,self.invite_key):
+                    raise PermissionError("Invitation required")
+                consent={k:data.get(k) for k in ("adult_confirmed","ai_notice",
+                                                "recording_consent","broadcast_consent")}
+                cid=self.room.submit(data.get("alias"),data.get("pitch"),**consent)
+                token=token_urlsafe(32)
+                self.tokens[token]=cid
+                return {"token":token,"state":"waiting"}
+            if path.startswith("/api/caller/"):
+                cid=self.caller(key)
+                if path=="/api/caller/status":
+                    call=next(c for c in self.room.snapshot() if c.id==cid)
+                    clip=self.review.preview()
+                    return {"state":call.state,"review_pending":bool(clip and clip.caller_id==cid)}
+                if path=="/api/caller/audio":
+                    return {"utterance":self.review.submit(cid,data)}
+                if path=="/api/caller/hangup":
+                    self.review.disconnect(cid)
+                    self.prune()
+                    return {"closed":True}
+                raise LookupError()
+            if not path.startswith("/api/producer/"):
+                raise LookupError()
+            if not self.matches(key,self.producer_key):
+                raise PermissionError("Producer authorization required")
+            action=path.removeprefix("/api/producer/")
+            if action=="status":
+                clip=self.review.preview()
+                return {"enabled":self.room.enabled,
+                        "calls":[{"id":c.id,"alias":c.alias,"pitch":c.pitch,"state":c.state}
+                                 for c in self.room.snapshot()],
+                        "clip":None if not clip else {"id":clip.id,"sha256":clip.sha256,
+                                "frames":clip.frames,"approved":clip.approved}}
+            if action=="enable":
+                self.review.set_enabled(data.get("enabled"))
+            elif action=="screen":
+                self.room.screen(data.get("id"),approved=data.get("approved"))
+            elif action=="accept":
+                call=self.room.accept()
+                return {"accepted":bool(call)}
+            elif action=="disconnect":
+                self.review.disconnect(data.get("id"))
+            elif action=="dump":
+                self.review.dump()
+            elif action=="preview":
+                clip=self.review.preview()
+                if clip is None or clip.id!=data.get("id") or clip.sha256!=data.get("sha256"):
+                    raise ValueError("Stale audio preview")
+                return clip.audio
+            elif action=="decide":
+                self.review.decide(data.get("id"),data.get("sha256"),approved=data.get("approved"))
+            elif action=="take":
+                clip=self.review.preview()
+                if not clip or clip.id!=data.get("id") or clip.sha256!=data.get("sha256"):
+                    raise ValueError("Stale audio selection")
+                clip=self.review.take()
+                if not clip:
+                    raise ValueError("Audio not approved or minimum hold not elapsed")
+                return clip.audio
+            else:
+                raise LookupError()
+            self.prune()
+            return {"ok":True}
+
+
+class Server(HTTPServer):
+    # Sequential, bounded local rehearsal service, not Internet facing.
+    def __init__(self,console,port=8766):
+        self.console=console
+        super().__init__(("127.0.0.1",port),Handler)
+
+    def get_request(self):
+        sock,addr=super().get_request()
+        sock.settimeout(5)
+        return sock,addr
+
+
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self,*args):
+        pass
+
+    def reply(self,status,body,mime="application/json"):
+        if not isinstance(body,bytes):
+            body=json.dumps(body,ensure_ascii=True).encode()
+        self.send_response(status)
+        self.send_header("Content-Type",mime)
+        self.send_header("Content-Length",str(len(body)))
+        self.send_header("Cache-Control","no-store")
+        self.send_header("X-Content-Type-Options","nosniff")
+        self.send_header("X-Frame-Options","DENY")
+        self.send_header("Referrer-Policy","no-referrer")
+        self.send_header("Cross-Origin-Resource-Policy","same-origin")
+        self.send_header("Content-Security-Policy",
+            "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; media-src blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def permitted(self,post=False):
+        hosts={f"127.0.0.1:{self.server.server_port}",f"localhost:{self.server.server_port}"}
+        origin=self.headers.get("Origin")
+        return (self.headers.get("Host") in hosts
+                and self.headers.get("Sec-Fetch-Site")!="cross-site"
+                and (origin in {"http://"+h for h in hosts} if post or origin is not None else True))
+
+    def do_GET(self):
+        if not self.permitted():
+            self.reply(403,{"error":"Local access only"})
+            return
+        files={"/":("index.html","text/html; charset=utf-8"),
+               "/app.js":("app.js","application/javascript; charset=utf-8"),
+               "/style.css":("style.css","text/css; charset=utf-8")}
+        if self.path not in files:
+            self.reply(404,{"error":"Not found"})
+            return
+        name,mime=files[self.path]
+        self.reply(200,(ASSETS/name).read_bytes(),mime)
+
+    def do_POST(self):
+        if not self.permitted(post=True):
+            self.reply(403,{"error":"Local same-origin access only"})
+            return
+        try:
+            auth=self.headers.get("Authorization","")
+            key=auth.removeprefix("Bearer ") if auth.startswith("Bearer ") else ""
+            raw=self.path=="/api/caller/audio"
+            if self.headers.get("Transfer-Encoding") is not None or len(self.headers.get_all("Content-Length",[]))!=1:
+                raise ValueError()
+            size=int(self.headers["Content-Length"])
+            if not 0<size<=(MAX_WAV if raw else MAX_JSON):
+                raise ValueError()
+            mime="audio/wav" if raw else "application/json"
+            if self.headers.get_content_type()!=mime:
+                raise ValueError()
+            body=self.rfile.read(size)
+            if len(body)!=size:
+                raise ValueError()
+            data=body if raw else json.loads(body)
+            if not raw and not isinstance(data,dict):
+                raise ValueError()
+            result=self.server.console.dispatch(self.path,key,data)
+            self.reply(200,result,"audio/wav" if isinstance(result,bytes) else "application/json")
+        except PermissionError:
+            self.reply(403,{"error":"Authorization required or expired"})
+        except LookupError:
+            self.reply(404,{"error":"Not found"})
+        except (ValueError,RuntimeError,TypeError):
+            self.reply(400,{"error":"Request refused or stale"})
+        except (OSError,TimeoutError):
+            self.close_connection=True
+
+
+def main():
+    p=argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--port",type=int,default=8766)
+    a=p.parse_args()
+    console=Console()
+    with Server(console,a.port) as server:
+        print(f"Private rehearsal: http://127.0.0.1:{server.server_port}",flush=True)
+        print("Producer key:",console.producer_key,flush=True)
+        print("Caller invitation:",console.invite_key,flush=True)
+        try:
+            server.serve_forever()
+        except KeyboardInterrupt:
+            pass
+
+
+if __name__=="__main__":
+    main()

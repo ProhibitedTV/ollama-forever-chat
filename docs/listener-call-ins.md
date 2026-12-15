@@ -39,3 +39,7 @@ No browser microphone capture, STT, live audio routing, station scheduler
 insertion or public endpoint is enabled. A private authenticated transport and
 producer review interface are the next steps, followed by recording-only
 integration and validated mix-minus before any public access.
+
+## Local browser rehearsal console
+
+Run `python call_console.py --port 8766` and open `http://127.0.0.1:8766`. The process prints separate ephemeral producer and caller-invitation keys to its private terminal. Do not share the producer key or tunnel this port. The caller joins with the invitation, then receives an independent in-memory session token; the producer screens, accepts, listens to an exact WAV preview, approves/rejects, dumps or disconnects. The browser supports a local test WAV upload, not microphone capture yet. The take button transfers approved audio only to a private browser audition after the review hold; there is no station output. The UI prompts listening and requires an ended event before approval; server-side approval is a trusted producer action, not proof of listening. All access is loopback with same-origin POST checks, separate bearer credentials, bounded requests and no access logging. Restart clears everything. This is not hardened for untrusted networks, public callers or proxies. Actual mic capture, STT, return audio and broadcast integration remain pending.

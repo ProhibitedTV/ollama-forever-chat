@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Night Signal | private call rehearsal</title><link rel="stylesheet" href="/style.css"></head>
+<body><main><h1>The Night Signal</h1><p>Private off-air call rehearsal. Nothing here broadcasts.</p>
+<section><h2>Caller waiting room</h2>
+<label>Invitation key <input id="invite" type="password" autocomplete="off"></label>
+<label>On-air alias <input id="alias" maxlength="40"></label>
+<label>Story pitch (no private information)<textarea id="pitch" maxlength="500"></textarea></label>
+<label><input type="checkbox" id="adult"> I am 18 or older.</label>
+<label><input type="checkbox" id="ai"> I understand the hosts are AI.</label>
+<label><input type="checkbox" id="record"> I consent to recording during a call.</label>
+<label><input type="checkbox" id="broadcast"> I consent to a screened broadcast if later enabled.</label>
+<button id="join">Join waiting room</button> <button id="callerStatus">Refresh my status</button>
+<p id="callerMessage" role="status"></p>
+<label>Private test audio (24 kHz mono PCM WAV, up to 20 seconds)<input id="wav" type="file" accept=".wav,audio/wav"></label>
+<button id="sendAudio">Submit utterance</button> <button id="hangup">Hang up</button>
+</section><section><h2>Producer desk</h2>
+<label>Producer key <input id="producer" type="password" autocomplete="off"></label>
+<button id="open">Open calls</button> <button id="close">Close and clear calls</button>
+<button id="refresh">Refresh queue</button> <button id="accept">Accept next screened caller</button>
+<p id="producerMessage" role="status"></p><div id="queue"></div>
+<h3>Private audio review</h3><p id="clipStatus"></p>
+<button id="preview">Load exact preview</button><audio id="player" controls></audio>
+<button id="approve" disabled>Approve heard clip</button><button id="reject">Reject clip</button>
+<button id="dump">Dump pending audio</button><button id="take">Take approved audio for private audition</button>
+</section></main><script src="/app.js" defer></script></body></html>
