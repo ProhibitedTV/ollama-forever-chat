@@ -64,3 +64,30 @@ class LocalStationTests(unittest.TestCase):
         self.assertEqual(rehearsal_result([a,b]),1)
         a.state="exhausted"
         self.assertEqual(rehearsal_result([a,b]),1)
+
+
+    def test_source_inside_writable_tree_rejected(self):
+        state=self.root/"state"
+        state.mkdir()
+        db=state/"session.sqlite3"
+        session=SessionStore(db).create("a","b","test").id
+        with self.assertRaisesRegex(ValueError,"overlaps"):
+            plan(dict(self.d,database=str(db),session=session))
+        model=self.root/"audio"/"weights"
+        model.mkdir(parents=True)
+        with self.assertRaisesRegex(ValueError,"overlaps"):
+            plan(dict(self.d,tts_model=str(model)))
+
+    def test_database_volume_low_space_rejected(self):
+        from types import SimpleNamespace
+        with patch("station_local.shutil.disk_usage",side_effect=[
+                SimpleNamespace(free=30*1024**3),SimpleNamespace(free=1*1024**3)]):
+            with self.assertRaisesRegex(ValueError,"disk space"):plan(self.d)
+
+    def test_runtime_directory_collision_and_bad_device_rejected(self):
+        (self.root/"playout").write_bytes(b"existing file")
+        with self.assertRaisesRegex(ValueError,"directory is a file"):plan(self.d)
+        (self.root/"playout").unlink()
+        for value in ("auto","--device","cuda:foo"):
+            with self.subTest(value=value),self.assertRaises(ValueError):
+                plan(dict(self.d,tts_device=value))

@@ -8,6 +8,7 @@ from contextlib import closing
 from hashlib import sha256
 import json
 import os
+import re
 from pathlib import Path
 import shutil
 import sqlite3
@@ -27,7 +28,7 @@ GIB=1024**3
 
 
 def string(value,name):
-    if not isinstance(value,str) or not value.strip() or len(value)>4096 or "\0" in value:
+    if not isinstance(value,str) or not value.strip() or len(value)>4096 or "\0" in value or value.startswith("--"):
         raise ValueError("Invalid "+name)
     return value
 
@@ -68,9 +69,11 @@ def plan(d,*,environ=None):
     session=string(d["session"],"session")
     cursor=existing_session(db,session)
     model=string(d["tts_model"],"tts_model")
-    if not absolute(model,"tts_model").is_dir():raise ValueError("Local TTS model directory required")
+    model_path=absolute(model,"tts_model")
+    if not model_path.is_dir():raise ValueError("Local TTS model directory required")
     # Preserve the literal model string: it is part of the worker's profile key.
     device=string(d.get("tts_device","cuda:0"),"tts_device")
+    if not re.fullmatch(r"cpu|cuda:[0-9]+",device):raise ValueError("Explicit CPU or CUDA device required")
     language=string(d.get("language","English"),"language")
     a=string(d.get("voice_a","Ryan"),"voice_a")
     b=string(d.get("voice_b","Aiden"),"voice_b")
@@ -84,7 +87,8 @@ def plan(d,*,environ=None):
     seconds=integer(d.get("seconds",3600),"seconds",10,3600)
     min_free=integer(d.get("minimum_free_gib",10),"minimum_free_gib",2,1000)
     free=shutil.disk_usage(root).free
-    if free<min_free*GIB:raise ValueError("Insufficient free workspace disk space")
+    db_free=shutil.disk_usage(db.parent).free
+    if min(free,db_free)<min_free*GIB:raise ValueError("Insufficient free workspace or database disk space")
     audio=root/"audio"
     queue=audio/sha256(session.encode()).hexdigest()/profile.key
     state=root/"state"
@@ -92,13 +96,23 @@ def plan(d,*,environ=None):
     journal=state/"playout.sqlite3"
     sup_health=state/"supervisor.json"
     def safe_path(path):
-        if not path.resolve().is_relative_to(root):raise ValueError("Workspace path escapes root")
+        if path.resolve()!=path or not path.resolve().is_relative_to(root):
+            raise ValueError("Workspace path redirected")
         return path
     for p in (audio,queue,state,output,journal,sup_health):safe_path(p)
     host_health=state/"hosts.json"
     ph=state/"presentation.json"
     ah=state/"playout.json"
     for p in (host_health,ph,ah):safe_path(p)
+    # Source files and model directories must never overlap station-owned trees.
+    writable=(audio,state,output)
+    def separate(source):
+        if any(source.is_relative_to(target) or target.is_relative_to(source) for target in writable):
+            raise ValueError("Source overlaps writable station tree")
+    for source in (db,model_path,catalog,ffmpeg,*(c.path for c in cues)):
+        separate(source)
+    for target in writable+(queue,):
+        if target.exists() and not target.is_dir():raise ValueError("Runtime directory is a file")
     common=["--db",str(db),"--session",session]
     hosts=common+["--health",str(host_health)]
     services=[]
@@ -113,7 +127,7 @@ def plan(d,*,environ=None):
         if not whisper.is_dir() or not (whisper/"model.bin").is_file():raise ValueError("Local Whisper weights required")
         wd=mailbox.get("whisper_device","cpu")
         if wd not in ("cpu","cuda"):raise ValueError("Invalid Whisper device")
-        import re
+        separate(whisper)
         keys=[env.get(k,"") for k in ("NIGHT_SIGNAL_HOST_KEY","NIGHT_SIGNAL_CALLER_INVITE")]
         if any(not re.fullmatch(r"[A-Za-z0-9_-]{32,200}",k) for k in keys) or keys[0]==keys[1]:
             raise ValueError("Set distinct mailbox credentials in environment")
@@ -129,7 +143,7 @@ def plan(d,*,environ=None):
                    "--confirm-off-air","--presentation-health",str(ph),"--playout-health",str(ah)])
     return {"workspace":root,"queue":queue,"state":state,"output":output,"supervisor_health":sup_health,
             "manifest":{"services":services},"session_cursor":cursor,"approved_cues":len(cues),
-            "free_gib":round(free/GIB,2)}
+            "free_gib":round(free/GIB,2),"database_free_gib":round(db_free/GIB,2)}
 
 
 def main(argv=None):
