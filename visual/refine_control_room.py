@@ -128,6 +128,7 @@ def apply(scene, *, glass=False):
     # Original wall stays in the file, hidden, for rollback. Opening: +/-1.26, 1.40..2.46 m.
     hide(wall)
     hide(scene.objects["Dark observation window"])
+    hide(scene.objects["Control-room window frame"])
     for o in arch.objects:
         if stem(o)=="Distant rack indicator":
             hide(o)
@@ -135,7 +136,13 @@ def apply(scene, *, glass=False):
         ns.box("Rear wall side / aperture",(x,2.9,1.65),(2.64,.18,3.3),paint,0)
     ns.box("Rear wall under aperture",(0,2.9,.70),(2.52,.18,1.4),paint,0)
     ns.box("Rear wall over aperture",(0,2.9,2.88),(2.52,.18,.84),paint,0)
-    # Existing walnut frame and mullions remain. Deep reveals emphasize the actual wall thickness.
+    # Original frame was a solid box too; replace it with an open four-piece surround.
+    # Preserve the existing decorative mullions.
+    for x in (-1.3175,1.3175):
+        ns.box("Open walnut window side frame",(x,2.76,1.93),(.115,.12,1.28),wood,.012)
+    for z in (1.345,2.515):
+        ns.box("Open walnut window horizontal frame",(0,2.76,z),(2.52,.12,.11),wood,.012)
+    # Deep reveals emphasize the actual wall thickness.
     for x in (-1.245,1.245):
         ns.box("Window jamb",(x,2.85,1.93),(.03,.27,1.06),wood,.004)
     for z in (1.415,2.445):
