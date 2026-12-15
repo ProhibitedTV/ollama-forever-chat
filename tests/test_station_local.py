@@ -196,3 +196,17 @@ class LocalStationTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,"speaker validation at turn 0"):
             plan(dict(self.d,session=s.id))
         self.assertEqual(db.path.read_bytes(),before)
+
+
+    def test_old_overlong_transcript_blocks_read_only_launch(self):
+        from programming import Program,Host
+        db=SessionStore(self.d["database"])
+        s=db.create("a","b","seed",Program((Host("Elias","Curious"),Host("Grant","Skeptic")),("topic",)))
+        db.append(s.id,0,"A clean contribution.")
+        with db.connect() as conn:
+            conn.execute("UPDATE turns SET text=? WHERE session_id=? AND number=0",
+                         ("word "*227,s.id))
+        before=db.path.read_bytes()
+        with self.assertRaisesRegex(ValueError,"speech budget at turn 0"):
+            plan(dict(self.d,session=s.id))
+        self.assertEqual(db.path.read_bytes(),before)

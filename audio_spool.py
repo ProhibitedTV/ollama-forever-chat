@@ -82,10 +82,14 @@ class AudioSpool:
 
 
 def produce_page(store, session_id, spool, synthesize, emit, start=0, limit=100):
+    from speaker_guard import assert_committed
+    session,_=store.snapshot(session_id)
     cursor = start
     for turn in store.turns_after(session_id, start, limit):
         if turn.number != cursor:
             raise ValueError("Unexpected gap in committed transcript")
+        if session.program is not None:
+            assert_committed(turn.text,tuple(h.name for h in session.program.hosts),turn.slot)
         path, metadata, created = spool.produce(turn, synthesize)
         emit({"session_id": session_id, "turn": turn.number, "agent": "AB"[turn.slot],
               "path": str(path.resolve()), "created": created, **metadata})

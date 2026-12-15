@@ -4,7 +4,7 @@ from tempfile import TemporaryDirectory
 from programming import Program,Host
 from session_store import SessionStore
 from durable_chat import run_session
-from speaker_guard import single_speaker,SpeakerViolation
+from speaker_guard import single_speaker,SpeakerViolation,bounded_speech,DialogueLengthViolation,word_count
 from service import serve,Health
 from caller_host_bridge import CallerBridge
 
@@ -83,5 +83,47 @@ class SpeakerTests(unittest.TestCase):
         bridge=CallerBridge(source,lambda *_:"A light. Grant: A plane.",allow,voicemail=True)
         emitted=[]
         run_session(self.store,self.session,lambda *_:"Let's explore the mystery.",emitted.append,max_turns=1,caller_reply=bridge)
+        self.assertEqual(emitted[0].text,"Let's explore the mystery.")
+        self.assertIsNone(bridge.pending)
+
+
+    def test_length_boundary_and_punctuation(self):
+        self.assertEqual(word_count("don't stop—keep going"),4)
+        self.assertEqual(bounded_speech("word "*90,HOSTS,0),("word "*90).strip())
+        for text in ["word "*91,"word "*227,"word "*280,"word/"*91,"x"*1201]:
+            with self.subTest(length=len(text)),self.assertRaises(DialogueLengthViolation):
+                bounded_speech(text,HOSTS,0)
+
+    def test_long_reply_retries_same_host_before_commit(self):
+        replies=iter(["word "*280,"An interesting observation."])
+        calls=[];emitted=[]
+        def generate(model,messages):
+            calls.append((model,messages))
+            return next(replies)
+        run_session(self.store,self.session,generate,emitted.append,max_turns=1)
+        self.assertEqual([m for m,_ in calls],["a","a"])
+        self.assertIn("excessive length",calls[1][1][0]["content"])
+        self.assertEqual(emitted[0].text,"An interesting observation.")
+        self.assertEqual(self.store.snapshot(self.session)[0].next_turn,1)
+
+    def test_two_oversized_replies_leave_cursor_unchanged(self):
+        import json
+        health=Health(self.store.path.parent/"health.json",self.session)
+        emitted=[]
+        self.assertEqual(serve(self.store,self.session,health,emitted.append,
+                              generate=lambda *_:"word "*227,max_turns=1),75)
+        self.assertEqual(json.loads(health.path.read_text())["reason"],"dialogue_length_rejected")
+        self.assertEqual(emitted,[])
+        self.assertEqual(self.store.snapshot(self.session)[0].next_turn,0)
+
+    def test_store_and_mailbox_enforce_same_budget(self):
+        with self.assertRaises(DialogueLengthViolation):
+            self.store.append(self.session,0,"word "*91)
+        source=lambda:{"id":"x","topic":"ufo","summary":"light "*50}
+        allow=lambda _:{"allow":True,"topic":"ufo","summary":"A listener saw a light."}
+        bridge=CallerBridge(source,lambda *_:"word "*45,allow,voicemail=True)
+        emitted=[]
+        run_session(self.store,self.session,lambda *_:"Let's explore the mystery.",
+                    emitted.append,max_turns=1,caller_reply=bridge)
         self.assertEqual(emitted[0].text,"Let's explore the mystery.")
         self.assertIsNone(bridge.pending)

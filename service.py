@@ -10,7 +10,7 @@ import sys
 import tempfile
 
 from durable_chat import run_session
-from speaker_guard import SpeakerViolation
+from speaker_guard import SpeakerViolation,DialogueLengthViolation
 from ollama_api import OllamaError, RetryableOllamaError, stream_chat_response
 from recovery import RetryPolicy, generate_with_retry
 from session_store import SessionConflict, SessionStore
@@ -93,6 +93,8 @@ def serve(store, session_id, health, emit, generate=stream_chat_response,
         return finish("stopped", 0, "signal")
     except RetryableOllamaError:
         return finish("degraded", EX_TEMPFAIL, "retry_exhausted")
+    except DialogueLengthViolation:
+        return finish("degraded", EX_TEMPFAIL, "dialogue_length_rejected")
     except SpeakerViolation:
         return finish("degraded", EX_TEMPFAIL, "speaker_format_rejected")
     except (OllamaError, SessionConflict, sqlite3.Error, OSError, ValueError, KeyError) as exc:

@@ -1,7 +1,7 @@
 """Resumable structured Ollama chat, independent of the GUI and audio."""
 from threading import Event
 import re
-from speaker_guard import single_speaker,SpeakerViolation
+from speaker_guard import bounded_speech,SpeakerViolation,DialogueLengthViolation
 
 
 def structured_messages(session, history, max_chars=12000, research=None):
@@ -27,7 +27,7 @@ def structured_messages(session, history, max_chars=12000, research=None):
                  "Advance the conversation with a new point, not a repeated summary.")
         instructions = (f" Your persona: {program.hosts[slot].persona} {mode} {stage}"
                         f" Write exactly ONE contribution from {speaker}. Never write {partner}’s reply, even as an example or script. "
-                        "Stop when your own contribution ends. Reply with spoken dialogue only: no speaker labels, brackets, or stage directions.")
+                        "Stop when your own contribution ends. Hard maximum 90 words and 1200 characters. Prefer 45–65 words for substantive cases; do not pad a short contribution. Reply with spoken dialogue only: no speaker labels, brackets, or stage directions.")
         seed = topic[:min(4000, max_chars)]
         if research is not None:
             import json
@@ -126,7 +126,7 @@ def run_session(store, session_id, generate, on_turn, stop=None, max_turns=None,
         slot=session.next_turn%2
         hosts=tuple(h.name for h in session.program.hosts) if session.program is not None else None
         if text is not None and hosts is not None:
-            try:text=single_speaker(text,hosts,slot)
+            try:text=bounded_speech(text,hosts,slot)
             except SpeakerViolation:
                 discard=getattr(caller_reply,"discard_pending",None)
                 if discard:discard()
@@ -136,14 +136,15 @@ def run_session(store, session_id, generate, on_turn, stop=None, max_turns=None,
             text=generate(model,messages)
             if stop.is_set():break
             if hosts is not None:
-                try:text=single_speaker(text,hosts,slot)
-                except SpeakerViolation:
+                try:text=bounded_speech(text,hosts,slot)
+                except SpeakerViolation as exc:
                     # Do not add rejected text to history or advance the speaker.
                     retry=[dict(m) for m in messages]
-                    retry[0]["content"]+=" Previous attempt was rejected for script formatting. Return only your own unlabeled spoken contribution, then stop."
+                    reason="excessive length" if isinstance(exc,DialogueLengthViolation) else "script formatting"
+                    retry[0]["content"]+=f" Previous attempt was rejected for {reason}. Write one natural contribution of 30–60 words, never over 90 words or 1200 characters. Return only your own unlabeled speech, then stop."
                     text=generate(model,retry)
                     if stop.is_set():break
-                    text=single_speaker(text,hosts,slot)
+                    text=bounded_speech(text,hosts,slot)
         if stop.is_set():
             break
         turn = store.append(session_id, session.next_turn, text)

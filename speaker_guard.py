@@ -46,7 +46,27 @@ def single_speaker(text,hosts,slot):
     return value
 
 
+MAX_SPOKEN_WORDS=90
+MAX_SPOKEN_CHARS=1200
+
+
+class DialogueLengthViolation(SpeakerViolation):
+    """The response exceeds the station's per-turn speech budget."""
+
+
+def word_count(text):
+    # Also count punctuation-separated words to avoid a whitespace-only bypass.
+    return max(len(text.split()),len(re.findall(r"[^\W_]+(?:['’\-][^\W_]+)*",text)))
+
+
+def bounded_speech(text,hosts,slot):
+    value=single_speaker(text,hosts,slot)
+    if word_count(value)>MAX_SPOKEN_WORDS or len(value)>MAX_SPOKEN_CHARS:
+        raise DialogueLengthViolation("Dialogue exceeds 90 words or 1200 characters")
+    return value
+
+
 def assert_committed(text,hosts,slot):
     """Already committed text must be clean, not silently rewritten."""
-    if single_speaker(text,hosts,slot)!=text.strip():
+    if bounded_speech(text,hosts,slot)!=text.strip():
         raise SpeakerViolation("Committed dialogue contains a speaker prefix")

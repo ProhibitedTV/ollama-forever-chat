@@ -5,7 +5,7 @@ import re
 from urllib.request import Request, build_opener, ProxyHandler, HTTPRedirectHandler
 
 from autonomous_calls import TOPICS, clean, checked
-from speaker_guard import single_speaker
+from speaker_guard import bounded_speech
 
 
 class NoRedirect(HTTPRedirectHandler):
@@ -107,12 +107,12 @@ class CallerBridge:
             summary=clean(turn["summary"],360)
             host=session.program.hosts[number%2].name
             hosts=tuple(h.name for h in session.program.hosts)
-            text=clean(single_speaker(self.reply(model,host,summary,turn["topic"]),hosts,number%2),600)
+            text=clean(bounded_speech(self.reply(model,host,summary,turn["topic"]),hosts,number%2),600)
             if self.voicemail:
                 # Clearly attribute a screened paraphrase, never simulate the original caller voice.
                 text=clean("From our listener mailbox: "+summary+" "+text,1000)
-            text=single_speaker(text,hosts,number%2)
-            if len(text.split())>(130 if self.voicemail else 80) or checked(self.moderator,text,1000 if self.voicemail else 600) is None:
+            text=bounded_speech(text,hosts,number%2)
+            if len(text.split())>(90 if self.voicemail else 80) or checked(self.moderator,text,1000 if self.voicemail else 600) is None:
                 self.stats["skipped"]+=1
                 self.reject(claimed)
                 return None

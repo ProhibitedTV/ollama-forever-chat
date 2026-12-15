@@ -5,13 +5,13 @@ import os
 from pathlib import Path
 import sys
 import tempfile
-from time import sleep
+from time import sleep, monotonic
 
 from audio_mastering import GAP_FRAMES, SAMPLE_RATE, PROFILE, mastered_backend
 from audio_spool import AudioProfile, AudioSpool
 from qwen_voice import QwenVoice
 from session_store import SessionStore
-from speaker_guard import assert_committed
+from speaker_guard import assert_committed,word_count
 
 
 def publish_manifest(path, payload):
@@ -77,7 +77,9 @@ def follow(store, session_id, spool, synthesize, emit, *, max_turns=None,
                 raise ValueError("Unexpected gap in committed transcript")
             if session.program is not None:
                 assert_committed(turn.text,tuple(h.name for h in session.program.hosts),turn.slot)
-            path, metadata, _ = spool.produce(turn, synthesize)
+            started=monotonic()
+            path, metadata, created = spool.produce(turn, synthesize)
+            elapsed=monotonic()-started
             if (metadata["sample_rate"] != SAMPLE_RATE or metadata["channels"] != 1
                     or metadata["frames"] <= GAP_FRAMES):
                 raise ValueError("Unexpected mastered clip format")
@@ -94,7 +96,10 @@ def follow(store, session_id, spool, synthesize, emit, *, max_turns=None,
             cursor += 1
             completed += 1
             # Console output is diagnostic; a reader can replay manifests.
-            emit(payload)
+            speech_seconds=payload["caption_end_seconds"]
+            emit({**payload,"words":word_count(turn.text),"created":created,
+                  "render_elapsed_seconds":round(elapsed,3),
+                  "render_to_speech_ratio":round(elapsed/speech_seconds,3) if created else None})
     return cursor
 
 
