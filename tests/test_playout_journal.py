@@ -1,3 +1,4 @@
+from contextlib import closing
 import hashlib
 import json
 from pathlib import Path
@@ -85,12 +86,12 @@ class JournalTests(unittest.TestCase):
     def test_ack_transaction_rolls_back_on_write_failure(self):
         j = self.open()
         e = j.next_event()
-        with sqlite3.connect(self.db) as db:
+        with closing(sqlite3.connect(self.db)) as db, db:
             db.execute("CREATE TRIGGER reject_ack BEFORE UPDATE ON checkpoint "
                        "BEGIN SELECT RAISE(ABORT, 'injected failure'); END")
         with self.assertRaises(sqlite3.IntegrityError):
             j.acknowledge(e)
-        with sqlite3.connect(self.db) as db:
+        with closing(sqlite3.connect(self.db)) as db, db:
             self.assertEqual(db.execute("SELECT COUNT(*) FROM completed").fetchone()[0], 0)
             db.execute("DROP TRIGGER reject_ack")
         self.assertEqual(j.next_event(), e)
