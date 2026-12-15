@@ -46,7 +46,7 @@ class Health:
 
 
 def serve(store, session_id, health, emit, generate=stream_chat_response,
-          policy=RetryPolicy(), wait=None, max_turns=None):
+          policy=RetryPolicy(), wait=None, max_turns=None, caller_reply=None):
     """Run an existing session, returning a supervisor-friendly exit status.
 
     The database is authoritative if a process dies during a health update or
@@ -81,7 +81,8 @@ def serve(store, session_id, health, emit, generate=stream_chat_response,
         return code
 
     try:
-        run_session(store, session_id, with_retry, committed, max_turns=max_turns)
+        run_session(store, session_id, with_retry, committed, max_turns=max_turns,
+                    caller_reply=caller_reply)
         return finish("stopped", 0)
     except KeyboardInterrupt:
         return finish("stopped", 0, "signal")
@@ -109,7 +110,14 @@ def main(argv=None):
     parser.add_argument("--health", type=Path, required=True, help="JSON health snapshot")
     parser.add_argument("--retries", type=nonnegative, default=3)
     parser.add_argument("--turns", type=nonnegative, help="optional finite rehearsal")
+    parser.add_argument("--caller-port",type=int,help="Enable optional local caller summaries")
+    parser.add_argument("--caller-moderator-model",help="Explicit local reply moderation model")
+    parser.add_argument("--caller-voicemail",action="store_true",help="Read screened mailbox paraphrases before host reactions")
     args = parser.parse_args(argv)
+    if (args.caller_port is None)!=(args.caller_moderator_model is None):
+        parser.error("Caller port and moderator model must be supplied together")
+    if args.caller_voicemail and args.caller_port is None:
+        parser.error("Voicemail requires a local caller port")
     # Never replace the conversation database with a status snapshot.
     if args.db.expanduser().resolve() == args.health.expanduser().resolve():
         parser.error("database and health paths must differ")
@@ -123,8 +131,15 @@ def main(argv=None):
                               "agent": "AB"[turn.slot], "text": turn.text},
                              ensure_ascii=True), flush=True)
 
+        caller_reply=None
+        if args.caller_port is not None:
+            from caller_host_bridge import CallerSource, CallerBridge, LocalReply
+            from autonomous_calls import OllamaModerator
+            caller_reply=CallerBridge(CallerSource(os.environ.get("NIGHT_SIGNAL_HOST_KEY"),args.caller_port),
+                                      LocalReply(),OllamaModerator(args.caller_moderator_model),voicemail=args.caller_voicemail)
         result = serve(store, args.session, health, emit,
-                       policy=RetryPolicy(retries=args.retries), max_turns=args.turns)
+                       policy=RetryPolicy(retries=args.retries), max_turns=args.turns,
+                       caller_reply=caller_reply)
         print(f"Service exited with status {result}", file=sys.stderr, flush=True)
         return result
     except KeyboardInterrupt:

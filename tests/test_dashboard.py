@@ -7,7 +7,7 @@ import unittest
 import wave
 
 from audio_mastering import GAP_FRAMES, SAMPLE_RATE
-from dashboard import Dashboard, Server
+from dashboard import Dashboard, Server, TailnetAccess
 from session_store import SessionStore
 
 
@@ -65,6 +65,26 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(data["clips"][0]["topic"], "topic")
         self.assertEqual(headers["Cache-Control"], "no-store")
 
+    def test_caller_health_is_aggregate_and_authenticated(self):
+        from caller_health import Publisher
+        from call_console import Console
+        console=Console(moderator=lambda _:None,transcribe=lambda _:"",host_key="H"*32)
+        console.review.set_enabled(True)
+        console.room.submit("Private alias","Private story",adult_confirmed=True,
+            ai_notice=True,recording_consent=True,broadcast_consent=True)
+        path=self.db.parent/"caller-health.json"
+        Publisher(path,console).publish(force=True)
+        self.dashboard.caller_health=path
+        self.server.tailnet=TailnetAccess("https://anubis.example.ts.net",["owner@example.test"])
+        self.assertEqual(self.get("/api/status/0")[0],403)
+        status,_,body=self.get("/api/status/0",{"Host":"anubis.example.ts.net",
+            "Tailscale-User-Login":"owner@example.test"})
+        self.assertEqual(status,200)
+        self.assertEqual(json.loads(body)["caller_health"]["queue"]["waiting"],1)
+        self.assertNotIn(b"Private alias",body)
+        self.assertNotIn(b"Private story",body)
+        self.assertNotIn(b"H"*32,body)
+
     def test_named_manifest_speaker(self):
         manifest = self.wav.with_suffix(".clip.json")
         data = json.loads(manifest.read_text(encoding="utf-8"))
@@ -89,6 +109,28 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(self.get("/", {"Host": "evil.test"})[0], 403)
         self.assertEqual(self.get("/", {"Origin": "https://evil.test"})[0], 403)
         self.assertEqual(self.get("/", {"Sec-Fetch-Site": "cross-site"})[0], 403)
+
+    def test_tailnet_requires_exact_identity_for_all_routes(self):
+        self.server.tailnet = TailnetAccess("https://anubis.example.ts.net", ["owner@example.test"])
+        trusted = {"Host":"anubis.example.ts.net","Tailscale-User-Login":"owner@example.test"}
+        for path in ("/","/app.js","/api/status/0","/api/audio/0"):
+            self.assertEqual(self.get(path,trusted)[0],200)
+            self.assertEqual(self.get(path,{"Host":"anubis.example.ts.net"})[0],403)
+            self.assertEqual(self.get(path,{**trusted,"Tailscale-User-Login":"other@example.test"})[0],403)
+        self.assertEqual(self.get("/")[0],403)
+        self.assertEqual(self.get("/",{**trusted,"Origin":"https://wrong.example.ts.net"})[0],403)
+        self.assertEqual(self.get("/",{**trusted,"Sec-Fetch-Site":"cross-site"})[0],403)
+        self.assertEqual(self.get("/",{**trusted,"Host":f"127.0.0.1:{self.server.server_port}"})[0],200)
+
+    def test_tailnet_config_validation(self):
+        for origin in ("http://anubis.example.ts.net","https://example.com",
+                       "https://anubis.example.ts.net/path","https://user@anubis.example.ts.net"):
+            with self.assertRaises(ValueError):
+                TailnetAccess(origin,["owner@example.test"])
+        with self.assertRaises(ValueError):
+            TailnetAccess("https://anubis.example.ts.net",[])
+        self.assertEqual(TailnetAccess("https://anubis.example.ts.net:8443",
+                                      ["owner@example.test"]).authority,"anubis.example.ts.net:8443")
 
     def test_path_traversal_not_served(self):
         for path in ("/../db", "/api/audio/../../db", "/api/audio/0000000000000", "/api/status/0?x=y"):

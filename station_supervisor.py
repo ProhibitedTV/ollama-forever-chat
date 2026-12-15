@@ -1,0 +1,230 @@
+"""Off-air station process supervisor; never launches OBS or public streaming."""
+import argparse
+from dataclasses import dataclass
+from datetime import datetime, timezone
+import json
+import os
+from pathlib import Path
+import signal
+import subprocess
+import sys
+import tempfile
+from time import monotonic,sleep
+
+SCHEMA="night-signal-supervisor-v1"
+ROOT=Path(__file__).resolve().parent
+SCRIPTS={"hosts":"service.py","tts":"audio_worker.py","callers":"call_console.py",
+         "dashboard":"dashboard.py","telemetry":"station_health.py","voicemail":"voicemail.py"}
+STATES=("starting","running","backoff","stopped","exhausted","failed")
+# Host exit 1 represents permanent failure; retry only its documented temporary status.
+RETRY_CODES={"hosts":{75},"callers":{75},"tts":{1},"dashboard":{1},"telemetry":{1},"voicemail":{75}}
+
+
+@dataclass(frozen=True)
+class Spec:
+    role:str
+    args:tuple
+    retries:int=5
+
+
+def load_config(path):
+    with Path(path).open("rb") as f:
+        raw=f.read(65537)
+    if len(raw)>65536:raise ValueError("Oversized configuration")
+    data=json.loads(raw)
+    if not isinstance(data,dict) or set(data)!={"services"} or not isinstance(data["services"],list):
+        raise ValueError("Invalid configuration")
+    specs=[]
+    for item in data["services"]:
+        if (not isinstance(item,dict) or set(item)-{"role","args","retries"}
+                or not {"role","args"}<=set(item)):
+            raise ValueError("Invalid service")
+        role,args,retries=item["role"],item["args"],item.get("retries",5)
+        if (not isinstance(role,str) or role not in SCRIPTS
+                or any(s.role==role for s in specs) or not isinstance(args,list)
+                or len(args)>80 or any(not isinstance(a,str) or not a or len(a)>4096 or "\0" in a for a in args)
+                or type(retries) is not int or not 0<=retries<=10):
+            raise ValueError("Invalid service arguments")
+        if role=="callers" and "--autonomous" not in args:
+            raise ValueError("Supervised caller service must be autonomous")
+        specs.append(Spec(role,tuple(args),retries))
+    if not specs:raise ValueError("At least one service required")
+    if {"callers","voicemail"}<={s.role for s in specs}:
+        raise ValueError("Choose either live callers or voicemail, not both")
+    return specs
+
+
+class Child:
+    def __init__(self,spec):
+        self.spec=spec
+        self.process=None
+        self.state="starting"
+        self.started=None
+        self.next_start=0
+        self.restarts=0
+        self.failures=0
+        self.exit_code=None
+
+    def fail(self,now,code):
+        self.exit_code=code
+        self.process=None
+        if code==0:
+            self.state="stopped"
+            return
+        if code not in RETRY_CODES[self.spec.role]:
+            self.state="failed"
+            return
+        if self.failures>=self.spec.retries:
+            self.state="exhausted"
+            return
+        self.failures+=1
+        self.next_start=now+min(60,2**self.failures)
+        self.state="backoff"
+
+    def tick(self,now,launch):
+        if self.process is not None:
+            code=self.process.poll()
+            if code is None:
+                # A sustained healthy run resets consecutive failure budget.
+                if now-self.started>=600:self.failures=0
+                return
+            if now-self.started>=600:self.failures=0
+            self.fail(now,code)
+            return
+        if self.state not in ("starting","backoff") or now<self.next_start:
+            return
+        retry=self.state=="backoff"
+        if retry:self.restarts+=1
+        try:
+            self.process=launch(self.spec)
+            self.started=now
+            self.state="running"
+        except OSError:
+            # A missing executable or invalid working directory is configuration failure.
+            self.state="failed"
+            self.exit_code=None
+
+    def report(self,now):
+        return {"role":self.spec.role,"state":self.state,"restarts":self.restarts,
+                "consecutive_failures":self.failures,"exit_code":self.exit_code,
+                "uptime_seconds":round(max(0,now-self.started),1) if self.process is not None else 0,
+                "retry_in_seconds":round(max(0,self.next_start-now),1) if self.state=="backoff" else 0}
+
+
+def launch(spec):
+    # No shell, no arbitrary scripts, no public broadcasting commands.
+    # Pass only role-specific Night Signal secrets.
+    env={k:v for k,v in os.environ.items() if not k.startswith("NIGHT_SIGNAL_")}
+    needed={"hosts":("NIGHT_SIGNAL_HOST_KEY",),
+            "callers":("NIGHT_SIGNAL_HOST_KEY","NIGHT_SIGNAL_CALLER_INVITE"),
+            "voicemail":("NIGHT_SIGNAL_HOST_KEY","NIGHT_SIGNAL_CALLER_INVITE"),
+            "telemetry":("NIGHT_SIGNAL_OBS_PASSWORD",)}.get(spec.role,())
+    for key in needed:
+        if key in os.environ:env[key]=os.environ[key]
+    # Host stdout contains dialogue; caller stdout may contain local credentials.
+    # Discard output rather than unintentionally persist it in supervisor logs.
+    return subprocess.Popen([sys.executable,"-u",str(ROOT/SCRIPTS[spec.role]),*spec.args],
+        cwd=ROOT,env=env,stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+
+
+def read(path,*,now=None):
+    try:
+        with Path(path).open("rb") as f:raw=f.read(16385)
+        if len(raw)>16384:return None
+        d=json.loads(raw)
+        if (not isinstance(d,dict) or set(d)!={"schema","updated_at","services"}
+                or d["schema"]!=SCHEMA or not isinstance(d["services"],list)
+                or not 1<=len(d["services"])<=len(SCRIPTS)):return None
+        roles=set()
+        for s in d["services"]:
+            if (not isinstance(s,dict) or set(s)!={"role","state","restarts","consecutive_failures","exit_code","uptime_seconds","retry_in_seconds"}
+                    or s["role"] not in SCRIPTS or s["role"] in roles or s["state"] not in STATES
+                    or any(type(s[k]) is not int or not 0<=s[k]<=10**12 for k in ("restarts","consecutive_failures"))
+                    or (s["exit_code"] is not None and (type(s["exit_code"]) is not int or abs(s["exit_code"])>2**32))
+                    or any(type(s[k]) not in (int,float) or not 0<=s[k]<=10**12 for k in ("uptime_seconds","retry_in_seconds"))):return None
+            roles.add(s["role"])
+        stamp=datetime.fromisoformat(d["updated_at"])
+        if stamp.tzinfo is None:return None
+        age=((now or datetime.now(timezone.utc))-stamp).total_seconds()
+        if age < -5:return None
+        d["age_seconds"]=round(max(0,age),1)
+        d["stale"]=age>10
+        return d
+    except (OSError,ValueError,TypeError,OverflowError):return None
+
+
+def publish(path,children,now):
+    data={"schema":SCHEMA,"updated_at":datetime.now(timezone.utc).isoformat(),
+          "services":[c.report(now) for c in children]}
+    tmp=None
+    try:
+        with tempfile.NamedTemporaryFile(mode="w",encoding="utf-8",dir=path.parent,delete=False) as f:
+            tmp=Path(f.name)
+            json.dump(data,f,allow_nan=False)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp,path)
+    finally:
+        if tmp:tmp.unlink(missing_ok=True)
+
+
+def stop_children(children):
+    active=[c for c in children if c.process is not None]
+    for c in active:
+        if c.process.poll() is None:
+            try:c.process.terminate()
+            except OSError:pass
+    deadline=monotonic()+5
+    for c in active:
+        try:c.process.wait(timeout=max(0,deadline-monotonic()))
+        except subprocess.TimeoutExpired:
+            c.process.kill()
+            c.process.wait(timeout=3)
+        c.process=None
+        c.state="stopped"
+    for c in children:
+        if c.state in ("starting","backoff"):c.state="stopped"
+
+
+def main(argv=None):
+    p=argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--config",type=Path,required=True)
+    p.add_argument("--health",type=Path,required=True)
+    a=p.parse_args(argv)
+    specs=load_config(a.config)
+    path=a.health.resolve()
+    if path.exists() and read(path) is None:
+        p.error("Dedicated supervisor health path required")
+    path.parent.mkdir(parents=True,exist_ok=True)
+    # Exclusive local lease. A crash leaves it behind: verify no children remain
+    # before an operator removes the lease. Never silently duplicate generators.
+    lease=path.with_name(path.name+".lock")
+    try:
+        with lease.open("x",encoding="ascii") as f:f.write(str(os.getpid())+"\n")
+    except FileExistsError:
+        p.error("Supervisor lease exists; verify previous process and children")
+    children=[Child(s) for s in specs]
+    def terminate(*_):raise KeyboardInterrupt
+    previous=signal.signal(signal.SIGTERM,terminate)
+    try:
+        while True:
+            now=monotonic()
+            for c in children:c.tick(now,launch)
+            publish(path,children,now)
+            if all(c.state in ("stopped","failed","exhausted") for c in children):
+                return 1 if any(c.state!="stopped" for c in children) else 0
+            sleep(1)
+    except KeyboardInterrupt:
+        return 0
+    finally:
+        try:
+            stop_children(children)
+            publish(path,children,monotonic())
+        finally:
+            signal.signal(signal.SIGTERM,previous)
+        # If child termination raises, preserve the lease for manual inspection.
+        lease.unlink(missing_ok=True)
+
+
+if __name__=="__main__":
+    raise SystemExit(main())

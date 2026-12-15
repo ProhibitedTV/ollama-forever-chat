@@ -38,10 +38,58 @@ function show(data) {
   set("seconds", data.buffer_seconds.toFixed(1) + " s");
   set("committed", data.committed); set("waits", waits);
   set("health", data.health ? "Service snapshot: " + data.health.state + " · " + data.health.updated_at : "No service snapshot");
+  showCallerHealth(data);
+  showStationHealth(data);
+  showSupervisor(data);
   const history = el("history");
   history.replaceChildren(...data.history.map(turn => {
     const li = document.createElement("li");
     li.textContent = name(turn.agent) + ": " + turn.text;
+    return li;
+  }));
+}
+function showCallerHealth(data) {
+  const h=data.caller_health;
+  const fresh=h && !h.stale;
+  const last=fresh?h.latency?.last:null;
+  set("callLatency",last?last.total.toFixed(1)+" s":"—");
+  set("callDelivered",fresh?h.latency?.delivered??"—":"—");
+  const stages=[["Hold / worker queue","hold_and_queue"],["Whisper","transcription"],["Input moderation","input_moderation"],["Host pickup","host_pickup"],["Reply / moderation","host_reply_and_moderation"],["TTS queue / retrieval","tts_queue_and_poll"]];
+  el("callTiming").replaceChildren(...(last?stages:[]).map(([label,key])=>{
+    const li=document.createElement("li");li.textContent=label+" · "+last[key].toFixed(2)+" s";return li;
+  }));
+  const values=fresh?[h.queue.waiting,h.queue.screened,h.queue.active,h.stats?.screened,h.stats?.rejected,h.stats?.turns,h.stats?.errors]:[];
+  ["callWaiting","callScreened","callActive","callAccepted","callRejected","callTurns","callErrors"].forEach((id,i)=>set(id,values[i]??"—"));
+  if(!data.caller_health_configured) set("callHealth","Telemetry not configured");
+  else if(!h) set("callHealth","Caller telemetry unavailable");
+  else if(h.stale) set("callHealth","Caller telemetry stale · "+h.age_seconds+" s old");
+  else set("callHealth",(h.enabled?"Calls open":"Calls closed")+" · "+h.phase.replaceAll("_"," ")+" · "+(h.worker_running?"worker running":"worker stopped")+(h.fault?" · "+h.fault.replaceAll("_"," "):""));
+}
+function showStationHealth(data) {
+  const h=data.station_health;
+  const fresh=h&&!h.stale;
+  set("stationHealth",!data.station_health_configured?"Telemetry not configured":!h?"Telemetry unavailable":h.stale?"Telemetry stale · "+h.age_seconds+" s old":"Sample age "+h.age_seconds+" s");
+  const gpu=fresh&&h.gpu.state==="ok"?h.gpu.value:[];
+  el("gpuList").replaceChildren(...gpu.map(g=>{
+    const li=document.createElement("li");
+    li.textContent="GPU "+g.index+" · "+g.temperature_c+" °C · "+g.utilization_pct+"% utilization · "+g.memory_used_mib+" / "+g.memory_total_mib+" MiB VRAM";
+    return li;
+  }));
+  set("gpuStatus",gpu.length?"NVIDIA metrics":fresh?h.gpu.state.replaceAll("_"," "):"—");
+  const o=fresh&&h.obs.state==="ok"?h.obs.value:null;
+  set("obsStatus",o?(o.reconnecting?"Reconnecting":o.streaming?"Main stream active":"Main stream inactive")+" · "+(o.recording?"Recording":"Not recording"):fresh?h.obs.state.replaceAll("_"," "):"—");
+  set("obsFps",o?o.fps.toFixed(1):"—");
+  set("obsSkipped",o?o.stream_skipped+" / "+o.stream_frames:"—");
+  set("obsRender",o?o.render_skipped:"—");
+  set("obsOutput",o?o.output_skipped:"—");
+  set("obsUptime",o?Math.floor(o.stream_duration_ms/60000)+" min":"—");
+}
+function showSupervisor(data) {
+  const h=data.supervisor_health;
+  set("supervisorHealth",!data.supervisor_health_configured?"Supervisor not configured":!h?"Supervisor telemetry unavailable":h.stale?"Supervisor telemetry stale · "+h.age_seconds+" s old":"Process status · "+h.age_seconds+" s old");
+  el("serviceList").replaceChildren(...(h&&!h.stale?h.services:[]).map(s=>{
+    const li=document.createElement("li");
+    li.textContent=s.role+" · "+s.state+" · "+s.restarts+" restart(s)"+(s.state==="backoff"?" · retry in "+s.retry_in_seconds+" s":s.state==="running"?" · "+Math.floor(s.uptime_seconds)+" s uptime":"")+(s.exit_code!==null?" · last exit "+s.exit_code:"");
     return li;
   }));
 }
@@ -107,9 +155,17 @@ el("play").addEventListener("click", () => {
 });
 el("pause").addEventListener("click", () => stop("Paused — restart replays the current turn"));
 controls();
-(async () => {
+let passiveBusy = false;
+async function monitor() {
+  if (running || passiveBusy || document.hidden) return;
+  passiveBusy = true;
+  const generation = epoch;
   try {
-    const data = await (await get("/api/status/0")).json();
-    if (!running) { show(data); status("Ready — select Start playback"); }
-  } catch (error) { if (!running) status(error.message); }
-})();
+    const data = await (await get("/api/status/" + cursor, AbortSignal.timeout(5000))).json();
+    if (!running && generation === epoch) { show(data); status("Monitoring · select Start playback to listen"); }
+  } catch (error) { if (!running && generation === epoch) status(error.message); }
+  finally { passiveBusy = false; }
+}
+monitor();
+setInterval(monitor, 3000);
+document.addEventListener("visibilitychange", monitor);
