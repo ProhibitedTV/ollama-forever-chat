@@ -149,5 +149,29 @@ class AudioWorkerTests(unittest.TestCase):
         self.assertEqual(self.events,[])
 
 
+    def test_overlong_legacy_turn_never_reaches_synthesis(self):
+        from programming import Program,Host
+        from speaker_guard import DialogueLengthViolation
+        s=self.store.create("a","b","topic",Program((Host("Elias","Curious"),Host("Grant","Skeptic")),("topic",)))
+        self.store.append(s.id,0,"A clean contribution.")
+        with self.store.connect() as db:
+            db.execute("UPDATE turns SET text=? WHERE session_id=? AND number=0",
+                       ("word "*280,s.id))
+        spool=AudioSpool(self.root/"spool",s.id,AudioProfile("master-v1","one","two"))
+        with self.assertRaises(DialogueLengthViolation):
+            follow(self.store,s.id,spool,lambda *_:self.fail("synthesis must not run"),self.events.append,max_turns=1)
+        self.assertEqual(recover_cursor(spool.directory,s.id),0)
+
+    def test_audio_render_metrics_are_diagnostic_only(self):
+        follow(self.store,self.session.id,self.spool,self.synth,self.events.append,max_turns=1)
+        e=self.events[0]
+        self.assertEqual(e["words"],1)
+        self.assertTrue(e["created"])
+        self.assertGreaterEqual(e["render_elapsed_seconds"],0)
+        self.assertGreaterEqual(e["render_to_speech_ratio"],0)
+        manifest=json.loads((self.spool.directory/e["wav"]).with_suffix(".clip.json").read_text())
+        self.assertNotIn("render_elapsed_seconds",manifest)
+
+
 if __name__ == "__main__":
     unittest.main()
