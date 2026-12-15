@@ -203,3 +203,22 @@ class EnvironmentReviewTests(unittest.TestCase):
         self.assertTrue(all(s.fader_y>-.642 for s in channels))
         self.assertEqual(sum(s.master for s in channels),2)
         self.assertEqual(len(connector_centers()),9)
+
+
+    def test_archive_detail_includes_operator_stage(self):
+        result=execute("blender",self.source,self.output,archive_detail=True,runner=self.fake_runner)
+        stages=[s["stage"] for s in result["stages"]]
+        self.assertLess(stages.index("04b_operator"),stages.index("04c_archive"))
+        self.assertTrue(result["archive_detail_requested"])
+        self.assertTrue((self.output/"04c_archive.json").exists())
+
+    def test_archival_geometry(self):
+        from visual.studio_archive_layout import validate,reel_faces,tape_route,patch_route
+        validate()
+        verts,faces=reel_faces(.93,2.248,1.16)
+        self.assertEqual(len(verts),96)
+        self.assertEqual(len(faces),48)
+        self.assertTrue(all(len(f)==4 for f in faces))
+        self.assertTrue(all((x-.93)**2+(z-1.16)**2>.046**2 for x,y,z in verts))
+        self.assertEqual(len(tape_route()),8)
+        self.assertLess(patch_route(-.312,0)[-1][2],.91)
