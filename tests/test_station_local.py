@@ -1,0 +1,66 @@
+import hashlib
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import unittest
+from unittest.mock import patch
+
+from session_store import SessionStore
+from station_local import plan,read_config
+from station_supervisor import load_config,rehearsal_result,Child,Spec
+
+
+class LocalStationTests(unittest.TestCase):
+    def setUp(self):
+        t=TemporaryDirectory();self.addCleanup(t.cleanup)
+        root=Path(t.name)
+        db=root/"session.sqlite3"
+        session=SessionStore(db).create("a","b","test").id
+        model=root/"model";model.mkdir()
+        ffmpeg=root/"ffmpeg";ffmpeg.write_bytes(b"fixture")
+        cue=root/"music.wav";cue.write_bytes(b"fixture")
+        manifest=root/"catalog.json"
+        manifest.write_text(json.dumps({"schema":1,"cues":[dict(id="break",role="break",
+            path=cue.name,sha256=hashlib.sha256(cue.read_bytes()).hexdigest(),duration_seconds=2,
+            provenance="fixture",review_status="approved")]}))
+        self.root=root
+        self.d=dict(schema="night-signal-local-v1",workspace=str(root),database=str(db),
+            session=session,tts_model=str(model),music_catalog=str(manifest),
+            audio_device=1,audio_device_name="private cable",ffmpeg=str(ffmpeg),seconds=10)
+        self.disk=patch("station_local.shutil.disk_usage",return_value=type("Disk",(),{"free":30*1024**3})())
+        self.disk.start();self.addCleanup(self.disk.stop)
+
+    def test_plan_one_queue_and_no_writes(self):
+        before=set(self.root.iterdir())
+        p=plan(self.d)
+        self.assertEqual(set(self.root.iterdir()),before)
+        services={s["role"]:s["args"] for s in p["manifest"]["services"]}
+        for role in ("playout","dashboard"):
+            self.assertEqual(services[role][services[role].index("--queue")+1],str(p["queue"]))
+        self.assertEqual(set(services),{"hosts","tts","presentation","dashboard","playout"})
+        file=self.root/"services.json";file.write_text(json.dumps(p["manifest"]))
+        self.assertEqual(len(load_config(file)),5)
+
+    def test_reject_wrong_session_and_disk_budget(self):
+        with self.assertRaises(ValueError):plan(dict(self.d,session="absent"))
+        with self.assertRaises(ValueError):plan(dict(self.d,minimum_free_gib=31))
+
+    def test_mailbox_secrets_not_in_manifest(self):
+        whisper=self.root/"whisper";whisper.mkdir();(whisper/"model.bin").write_bytes(b"fixture")
+        d=dict(self.d,mailbox=dict(moderator_model="moderator",whisper_model_dir=str(whisper)))
+        with self.assertRaises(ValueError):plan(d,environ={})
+        env={"NIGHT_SIGNAL_HOST_KEY":"H"*32,"NIGHT_SIGNAL_CALLER_INVITE":"I"*32}
+        p=plan(d,environ=env)
+        self.assertNotIn("H"*32,json.dumps(p["manifest"]))
+        hosts=next(s for s in p["manifest"]["services"] if s["role"]=="hosts")
+        self.assertIn("--caller-voicemail",hosts["args"])
+
+    def test_finite_rehearsal_terminates_other_roles(self):
+        a,b=Child(Spec("playout",())),Child(Spec("hosts",()))
+        self.assertIsNone(rehearsal_result([a,b]))
+        a.state="stopped"
+        self.assertEqual(rehearsal_result([a,b]),0)
+        b.state="failed"
+        self.assertEqual(rehearsal_result([a,b]),1)
+        a.state="exhausted"
+        self.assertEqual(rehearsal_result([a,b]),1)

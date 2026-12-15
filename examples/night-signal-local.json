@@ -1,0 +1,17 @@
+{
+  "schema": "night-signal-local-v1",
+  "workspace": "D:/NightSignal/rehearsal",
+  "database": "D:/NightSignal/sessions.sqlite3",
+  "session": "REPLACE_WITH_EXISTING_SESSION_ID",
+  "tts_model": "D:/Models/Qwen3-TTS-CustomVoice",
+  "music_catalog": "D:/NightSignal/music/catalog.json",
+  "audio_device": 1,
+  "audio_device_name": "REPLACE_WITH_EXACT_PRIVATE_DEVICE_NAME",
+  "ffmpeg": "D:/Tools/ffmpeg/bin/ffmpeg.exe",
+  "seconds": 3600,
+  "minimum_free_gib": 10,
+  "tts_device": "cuda:0",
+  "language": "English",
+  "voice_a": "Ryan",
+  "voice_b": "Aiden"
+}

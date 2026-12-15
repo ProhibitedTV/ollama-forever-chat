@@ -15,10 +15,10 @@ from playout_health import read as read_playout_health
 SCHEMA="night-signal-supervisor-v1"
 ROOT=Path(__file__).resolve().parent
 SCRIPTS={"hosts":"service.py","tts":"audio_worker.py","callers":"call_console.py",
-         "dashboard":"dashboard.py","telemetry":"station_health.py","voicemail":"voicemail.py","playout":"persistent_playout.py"}
+         "dashboard":"dashboard.py","telemetry":"station_health.py","voicemail":"voicemail.py","playout":"persistent_playout.py","presentation":"presentation.py"}
 STATES=("starting","running","backoff","stopped","exhausted","failed","terminating")
 # Host exit 1 represents permanent failure; retry only its documented temporary status.
-RETRY_CODES={"hosts":{75},"callers":{75},"tts":{1},"dashboard":{1},"telemetry":{1},"voicemail":{75},"playout":{75}}
+RETRY_CODES={"hosts":{75},"callers":{75},"tts":{1},"dashboard":{1},"telemetry":{1},"voicemail":{75},"playout":{75},"presentation":{1}}
 
 
 @dataclass(frozen=True)
@@ -240,12 +240,25 @@ def stop_children(children):
         if c.state in ("starting","backoff"):c.state="stopped"
 
 
+def rehearsal_result(children):
+    """Return terminal status when playout ends; never confuse a failed sink with success."""
+    player=next((c for c in children if c.spec.role=="playout"),None)
+    if player is None:raise ValueError("Rehearsal requires playout role")
+    if player.state in ("failed","exhausted"):return 1
+    if player.state=="stopped":
+        return int(any(c.state in ("failed","exhausted") for c in children))
+    return None
+
+
 def main(argv=None):
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument("--config",type=Path,required=True)
     p.add_argument("--health",type=Path,required=True)
+    p.add_argument("--stop-with-playout",action="store_true",help="Stop all rehearsal services when finite playout ends")
     a=p.parse_args(argv)
     specs=load_config(a.config)
+    if a.stop_with_playout and not any(s.role=="playout" for s in specs):
+        p.error("Rehearsal requires playout role")
     path=a.health.resolve()
     if path.exists() and read(path) is None:
         p.error("Dedicated supervisor health path required")
@@ -265,6 +278,9 @@ def main(argv=None):
             now=monotonic()
             for c in children:c.tick(now,launch)
             publish(path,children,now)
+            if a.stop_with_playout:
+                result=rehearsal_result(children)
+                if result is not None:return result
             if all(c.state in ("stopped","failed","exhausted") for c in children):
                 return 1 if any(c.state!="stopped" for c in children) else 0
             sleep(1)

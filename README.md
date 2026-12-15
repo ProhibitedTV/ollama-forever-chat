@@ -6,6 +6,10 @@ An AM-style talk station built around two local AI hosts. It started as **Ollama
 
 **Station direction:** let the text producer stay ahead of speech synthesis, then start playback only after a buffer of finished audio is ready. Measure that buffer in seconds of audio, not number of turns. A future on-air player can use a local station ID or music bed if the ready queue runs low. The next reliability test is a pacing and underrun rehearsal, not a public stream.
 
+## Consolidated station rehearsal
+
+For the integrated Night Signal candidate, use the single local configuration and supervisor entry point described in [Consolidated local station](docs/night-signal-local.md). The instructions below also document the older desktop and diagnostic tools; do not start multiple audio sinks for the same session. The current entry point is deliberately bounded and off-air.
+
 ## Setup
 
 Install [Ollama](https://ollama.com/), Python 3.11 or newer with Tk, and at least one local model. On Debian/Ubuntu, Tk and optional speech may require `python3-tk` and `espeak-ng` (plus its shared libraries).
